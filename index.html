@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>究極大富豪 ULTIMATE DAIFUGO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+1p:wght@400;700;900&family=Cinzel:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="bg"><div id="bgCards"></div><div id="bgGlow"></div></div>
+
+<!-- タイトル -->
+<section id="scrTitle" class="screen active">
+  <div class="titleWrap">
+    <div class="logo3d">
+      <div class="logoSub">ULTIMATE DAIFUGO</div>
+      <h1 class="logo" data-text="究極大富豪">究極大富豪</h1>
+      <div class="logoTag">あらゆるローカルルールで遊べる大富豪</div>
+    </div>
+    <div class="panel titlePanel">
+      <label class="lbl">プレイヤー名</label>
+      <input id="inName" maxlength="10" placeholder="なまえ">
+      <button id="btnSolo" class="btn gold big">CPUと対戦</button>
+      <div class="sep"><span>オンライン</span></div>
+      <button id="btnCreate" class="btn big">ルームを作る</button>
+      <div class="joinRow">
+        <input id="inCode" maxlength="5" inputmode="numeric" placeholder="ルーム番号">
+        <button id="btnJoin" class="btn">参加</button>
+      </div>
+      <div id="netStatus" class="netStatus"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ロビー -->
+<section id="scrLobby" class="screen">
+  <div class="lobbyWrap panel">
+    <div class="lobbyHead">
+      <div>
+        <div class="lobbyTitle" id="lobbyTitle">ロビー</div>
+        <div class="roomCode" id="roomCodeBox">ROOM <b id="roomCode">-----</b> <button class="btn tiny" id="btnCopyCode">コピー</button></div>
+      </div>
+      <button class="btn ghost" id="btnLeave">退出</button>
+    </div>
+    <div class="lobbyGrid">
+      <div class="lobbyLeft">
+        <div class="secTitle">プレイヤー <span id="playerCount"></span></div>
+        <div class="seatList" id="seatList"></div>
+        <div class="lobbyCtl" id="lobbyHostCtl">
+          <button class="btn" id="btnAddCpu">＋ CPUを追加</button>
+          <select id="selCpuDiff">
+            <option value="strong">CPU：つよい</option>
+            <option value="normal">CPU：ふつう</option>
+            <option value="weak">CPU：よわい</option>
+          </select>
+        </div>
+      </div>
+      <div class="lobbyRight">
+        <div class="secTitle">ルール</div>
+        <div class="ruleSummary" id="ruleSummary"></div>
+        <div class="codeBtns">
+          <button class="btn" id="btnRules">ルール設定</button>
+          <button class="btn" id="btnCodeCopy">ルールコードをコピー</button>
+          <button class="btn" id="btnCodeUse">ルールコードを使う</button>
+        </div>
+        <div class="lobbyBtns">
+          <div class="hint" id="lobbyHint"></div>
+          <button class="btn gold big" id="btnStart">ゲーム開始</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ゲーム -->
+<section id="scrGame" class="screen">
+  <div id="stage">
+    <div id="tableWrap">
+      <div id="table3d">
+        <div id="tableEdge"></div>
+        <div id="felt">
+          <div id="feltLogo">究極大富豪</div>
+          <div id="dirRing"></div>
+          <div id="field"></div>
+          <div id="fieldName"></div>
+        </div>
+      </div>
+    </div>
+    <div id="seats"></div>
+  </div>
+
+  <div id="hud">
+    <div id="hudLeft">
+      <div id="roundBox">ROUND <b id="roundNo">1</b>/<span id="roundMax">5</span></div>
+      <div id="chips"></div>
+    </div>
+    <div id="hudRight">
+      <button class="iconBtn helpBtn" id="btnHelp" title="直近のローカルルール">？</button>
+      <button class="iconBtn" id="btnLog" title="ログ">📜</button>
+      <button class="iconBtn" id="btnRuleView" title="ルール">📖</button>
+      <button class="iconBtn" id="btnMute" title="音">🔊</button>
+      <button class="iconBtn" id="btnQuit" title="退出">⏏</button>
+    </div>
+  </div>
+  <div id="logBox" class="hidden"></div>
+
+  <div id="myArea">
+    <div id="turnMsg"></div>
+    <div id="hand"></div>
+    <div id="actionBar">
+      <button class="btn" id="btnSort">並び替え</button>
+      <button class="btn" id="btnHint">ヒント</button>
+      <button class="btn gold hidden" id="btnDokan">どかん！</button>
+      <button class="btn hidden" id="btnRelief">物資救援</button>
+      <button class="btn danger big" id="btnPass">パス</button>
+      <button class="btn gold big" id="btnPlay">出す</button>
+    </div>
+  </div>
+
+  <div id="pendPanel" class="floatPanel hidden"></div>
+  <div id="rogueOverlay" class="hidden"></div>
+  <div id="resultPanel" class="hidden"></div>
+  <div id="fxLayer"></div>
+  <div id="flash"></div>
+</section>
+
+<!-- ルール設定 -->
+<div id="ruleModal" class="modal hidden">
+  <div class="modalBox">
+    <div class="modalHead">
+      <div class="modalTitle" id="modalTitleText">ローカルルール設定</div>
+      <button class="iconBtn" id="btnRuleClose">✕</button>
+    </div>
+    <div class="presets noBar" id="presets"></div>
+    <div class="ruleTabs noBar" id="ruleTabs"></div>
+    <div class="ruleList" id="ruleList"></div>
+    <div class="modalFoot">
+      <span id="ruleCount"></span>
+      <div class="footBtns">
+        <button class="btn" id="btnMCodeCopy">ルールコードをコピー</button>
+        <button class="btn" id="btnMCodeUse">ルールコードを使う</button>
+        <button class="btn hidden" id="btnRuleSkip">変更しない</button>
+        <button class="btn gold" id="btnRuleOk">決定</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 直近のローカルルール -->
+<div id="helpModal" class="modal hidden">
+  <div class="modalBox helpBox">
+    <div class="modalHead">
+      <div class="modalTitle">直近のローカルルール</div>
+      <button class="iconBtn" id="btnHelpClose">✕</button>
+    </div>
+    <div class="helpBody" id="helpBody"></div>
+  </div>
+</div>
+
+<!-- コード入出力 -->
+<div id="codeModal" class="modal hidden">
+  <div class="modalBox codeBox">
+    <div class="modalHead">
+      <div class="modalTitle" id="codeTitle">ルールコード</div>
+      <button class="iconBtn" id="btnCodeClose">✕</button>
+    </div>
+    <div class="codeBody">
+      <div class="pdesc" id="codeDesc"></div>
+      <textarea id="codeText" spellcheck="false"></textarea>
+      <div class="optBtns" id="codeBtns"></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="js/rules.js"></script>
+<script src="js/code.js"></script>
+<script src="js/cards.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/net.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
