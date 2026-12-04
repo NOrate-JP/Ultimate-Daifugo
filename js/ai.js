@@ -127,7 +127,8 @@
 
   function passLoses(s, seat) {
     const R = L.rulesFor(s, seat);
-    return (s.field && s.damian) || s.sentenced[seat] || (s.countdown && s.countdown.left > 0 && seat !== s.countdown.by) || (R.guillotine && s.guillotine === 1);
+    const pl = (s.customFx || []).some((e) => e.type === 'passLose' && e.targets.includes(seat));
+    return pl || (s.field && s.damian) || (s.sentenced[seat] && !s.sentenceField) || (s.countdown && s.countdown.left === 1) || (R.guillotine && s.guillotine === 1);
   }
 
   function choosePlay(s, seat, diff) {
@@ -222,19 +223,29 @@
     const fewest = (opts) => opts.filter((o) => typeof o.v === 'number').sort((a, b) => s.players[a.v].hand.length - s.players[b.v].hand.length)[0];
     switch (st.kind) {
       case 'cards': {
+        if (st.purpose === 'tradeOffer') {
+          // 同じ数字・別マークとの交換なので、しばり対策に少しだけ使う
+          return Math.random() < 0.5 && hand.length ? [hand[Math.floor(Math.random() * hand.length)]] : [];
+        }
+        if (st.purpose === 'tradeAnswer') return st.allow && st.allow.length && Math.random() < 0.6 ? [st.allow[0]] : [];
         let h2 = hand;
         if (st.purpose === 'simulRet' || st.purpose === 'simulTrib') {
           const taken = Object.entries((s.tmp && s.tmp.sim) || {}).filter(([k]) => k[0] === (st.purpose === 'simulRet' ? 'r' : 't')).flatMap(([, ids]) => ids);
           h2 = hand.filter((id) => !taken.includes(id));
         }
-        if (st.purpose === 'tribute' || st.purpose === 'simulTrib') return h2.slice().sort((a, b) => valOf(b, { rules: R }) - valOf(a, { rules: R })).slice(0, st.max);
+        if (st.purpose === 'tribute' || st.purpose === 'simulTrib') {
+          const srt = h2.slice().sort((a, b) => valOf(b, { rules: R }) - valOf(a, { rules: R }));
+          // 脱税ありなら、弱いCPUはたまに最強を出し惜しみする
+          if (!st.strict && R.datsuzei && diff === 'weak' && srt.length > st.max && Math.random() < 0.4) return srt.slice(1, st.max + 1);
+          return srt.slice(0, st.max);
+        }
         const k = st.max;
         return dropBest(h2, k, ctx).out.slice(0, k);
       }
       case 'choice': {
         const o = st.options;
         if (st.purpose === 'counter') return Math.random() < 0.9 ? o[0].v : 'no';
-        if (st.purpose === 'guillotineSet') return o[Math.floor(Math.random() * o.length)].v;
+        if (st.purpose === 'guillotineSet' || st.purpose === 'countdownSet') return o[Math.floor(Math.random() * o.length)].v;
         if (st.purpose === 'privilege') {
           const f = fewest(o);
           return f && s.players[f.v].hand.length < hand.length ? f.v : 'no';
@@ -287,9 +298,12 @@
         const PREF = ['eightCut', 'spade3', 'sandstorm', 'ambulance', 'rokurokubi', 'emperor', 'luckySeven', 'taepodong', 'daikakumei', 'dokan', 'tenDiscard', 'sevenAttach',
           'sevenPass', 'qLove', 'satan', 'salvage', 'thief', 'blackMarket', 'death', 'bloodyMary', 'damian', 'fourCut', 'qCut', 'redSeven', 'blackSeven', 'assassin', 'jokerReturn',
           'relief', 'catapult', 'downNumber', 'shitagiri', 'reKing', 'aTax', 'nextAce', 'fiveSkip', 'tenSkip', 'elevenBack', 'queenBomber'];
-        if (diff === 'weak') return { t: 'rogue', v: offer[Math.floor(Math.random() * offer.length)] };
-        const best = offer.slice().sort((a, b) => (PREF.indexOf(a) < 0 ? 99 : PREF.indexOf(a)) - (PREF.indexOf(b) < 0 ? 99 : PREF.indexOf(b)));
-        return { t: 'rogue', v: best[0] };
+        const BAD = L.ROGUE_BAD || [];
+        if (diff === 'weak') return { t: 'rogue', v: offer[Math.floor(Math.random() * offer.length)], all: Math.random() < 0.3 };
+        const score = (id) => (BAD.includes(id) ? 200 : PREF.indexOf(id) < 0 ? 99 : PREF.indexOf(id));
+        const best = offer.slice().sort((a, b) => score(a) - score(b));
+        // 選べるとき：自分に有利なものは自分だけに。不利なもの（上がり禁止など）しかなければ全員に押し付ける
+        return { t: 'rogue', v: best[0], all: BAD.includes(best[0]) };
       }
       if (s.pending) return s.pending.seat === seat ? { t: 'resolve', v: resolvePending(s, seat, diff) } : null;
       if (s.phase !== 'play' || s.turn !== seat) return null;

@@ -14,6 +14,11 @@
     return a;
   }
   const NORMAL = {};
+  const numChoice = (purpose, seat, title, desc, lo, hi) => {
+    const options = [];
+    for (let v = lo; v <= hi; v++) options.push({ v, label: String(v) });
+    return { kind: 'choice', purpose, seat, title, desc, options, num: [lo, hi] };
+  };
   const strongestOf = (ids, k, exemptJoker) => {
     let pool = ids.slice();
     if (exemptJoker) { const nj = pool.filter((id) => !C.card(id).joker); if (nj.length >= k) pool = nj; }
@@ -36,21 +41,27 @@
     if (seat == null || seat < 0 || !s.players[seat]) return R;
     const indiv = R.ruleScope === 'individual';
     const picks = s.picks && s.picks[seat];
-    if (!indiv && !(picks && picks.length)) return R;
+    const all = s.picksAll || [];
+    if (!indiv && !(picks && picks.length) && !all.length) return R;
     const o = Object.assign({}, R);
     if (indiv) {
       const key = s.players[seat].key;
       UD.INDIV_IDS.forEach((id) => { o[id] = !!(R.indiv && R.indiv[id] && R.indiv[id][key]); });
     }
-    if (picks) picks.forEach((id) => (o[id] = true)); // ローグライクで獲得したルール
+    if (picks) picks.forEach((id) => (o[id] = true)); // ローグライクで獲得したルール（自分だけ）
+    all.forEach((id) => (o[id] = true)); // ローグライクで全員に適用されたルール
     return o;
   };
   // ローグライクで提示するルール（自分に不利なだけの禁止上がり系などは除く）
   const ROGUE_EXCLUDE = ['finJoker', 'finTwo', 'finEight', 'finSpade3', 'finEleven', 'finSpecial', 'jokerRevWeak', 'eightSeq'];
-  L.roguePool = (s, seat) => {
+  L.roguePool = (s, seat, skip) => {
     const R = L.rulesFor(s, seat);
-    return UD.INDIV_IDS.filter((id) => !ROGUE_EXCLUDE.includes(id) && !R[id]);
+    const self = (s.rules.rogueScope || 'choose') === 'self';
+    return UD.INDIV_IDS.filter((id) => !(self && ROGUE_EXCLUDE.includes(id)) && !R[id] && !(skip || []).includes(id));
   };
+  L.ROGUE_BAD = ROGUE_EXCLUDE;
+  L.rogueNeed = (s, rg, i) => (rg.need && rg.need[i]) || 1;
+  L.rogueDone = (s, rg, i) => ((rg.chosen && rg.chosen[i]) || []).length >= L.rogueNeed(s, rg, i);
   // 献上：自分で選ぶが「最強のn枚」でなければならない（同じ強さのカードはどれを選んでもよい）
   const tval = (id) => C.cardVal(id, NORMAL, {});
   L.tributeOK = function (hand, ids, R) {
@@ -77,6 +88,7 @@
   };
   L.legalMoves = function (s, seat) {
     if (!L.canPlayNow(s, seat)) return [];
+    if (s.field && s.luckyField) return []; // ラッキーセブンの場は全員カードを出せない
     const ms = L.allMoves(s, seat);
     const rs = ms.filter((m) => L.customOk(m, s, seat));
     return rs.length || s.field ? rs : ms;
@@ -114,7 +126,20 @@
     return !!s.rules.leaderPass && !s.mustPlay;
   };
   L.sum = (ids) => ids.reduce((a, id) => a + C.faceNum(id), 0);
-  L.canDokan = (s, seat) => !!(L.rulesFor(s, seat).dokan && L.canAct(s, seat) && s.field && s.fieldAll.length && s.players[seat].hand.length && L.sum(s.fieldAll) === L.sum(s.players[seat].hand));
+  // どかん：場の全カードの合計と手札の合計が同じ人（今の手番に近い順）
+  L.dokanWinners = function (s, from) {
+    const tot = L.sum(s.fieldAll);
+    const out = [];
+    let c = from;
+    for (let i = 0; i < s.n; i++) {
+      const p = s.players[c];
+      if (!p.done && p.hand.length && L.rulesFor(s, c).dokan && L.sum(p.hand) === tot) out.push(c);
+      c = s.seatOrder[(s.seatOrder.indexOf(c) + (s.dir || 1) + s.n) % s.n];
+    }
+    return out;
+  };
+  L.canDokan = () => false; // どかんは自動判定（下の L.dokanWinners）
+  L.canDokanOld = (s, seat) => !!(L.rulesFor(s, seat).dokan && L.canAct(s, seat) && s.field && s.fieldAll.length && s.players[seat].hand.length && L.sum(s.fieldAll) === L.sum(s.players[seat].hand));
   L.canRelief = (s, seat) => !!(L.rulesFor(s, seat).relief && L.canAct(s, seat) && s.prevOrder && s.prevOrder[s.n - 1] === seat && !s.reliefUsed[seat] && s.field && s.fieldAll.length);
 
   // 出した役の効果（状態は変更しない）
@@ -127,8 +152,10 @@
     const mergedN = kind === 'catapult' && prevF ? prevF.n + m.n : m.n;
     if (!s.revLocked) {
       let rev = null;
+      const aces = m.cards.filter((id) => { const c = C.card(id); return !c.joker && c.r === 14; }).length;
       if (R.daikakumei && !prevF && isN(15, 4) && !m.jokers) { rev = 'daikakumei'; fx.win = 'daikakumei'; }
-      else if (kind === 'taepodong') { rev = 'taepodong'; fx.win = 'taepodong'; }
+      else if (R.daikakumeiA && !prevF && m.type === 'group' && !m.allJoker && R.revolution && m.n >= R.revolution && aces >= 3 && (R.jokerInRev || !m.jokers)) { rev = 'daikakumei'; fx.win = 'daikakumei'; }
+      else if (C.isTaepodong(m, R)) { rev = 'taepodong'; fx.win = 'taepodong'; }
       else if (R.omen && isN(6, 3)) { rev = 'omen'; fx.revLock = true; }
       else if (R.shukyo && isN(13, 4)) fx.religion = true;
       else if (R.zettaiRev && m.type === 'group' && !m.allJoker && m.rank >= 3 && m.rank <= 6 && m.n === m.rank) fx.abs = m.rank;
@@ -141,9 +168,11 @@
       else if (C.isRun(m) && R.seqRevolution && m.n >= R.seqRevolution) rev = 'seqrev';
       if (rev) { fx.rev = rev; if (R.superRev && m.n >= R.superRev && !s.revCount) fx.revLock = true; }
     }
-    if (R.luckySeven && isN(7, 3)) fx.win = 'lucky';
+    if (R.luckySeven && isN(7, 3)) { fx.win = 'lucky'; fx.lucky = true; }
     if (kind === 'spade3') fx.cut = 'spade3';
     else if (kind === 'special') fx.cut = C.specialCut(m, R);
+    else if (C.specialCut(m, R) && C.specialCut(m, R) !== 'sandstorm') fx.cut = C.specialCut(m, R); // 救急車・ろくろ首（出せる場でのみ）
+    else if (kind === 'assassin') fx.cut = 'assassin';
     else if (kind === 'shitagiri') fx.cut = 'shitagiri';
     else if (kind === 'oikaku') fx.cut = 'oikaku';
     else if (m.type === 'emperor') fx.cut = 'emperor';
@@ -158,12 +187,12 @@
       else if (s.revolution && notQuad && R.sixCut && cnt(6)) fx.cut = 'six';
       else if (s.revolution && notQuad && R.sevenCut && cnt(7)) fx.cut = 'seven';
     }
-    if (R.elevenBack && cnt(11)) { fx.eleven = true; if (R.strong11 && isN(11, 3)) fx.strong11 = true; }
+    if (R.elevenBack && cnt(11) && !(R.elevenFirstOnly && s.elevenUsed)) { fx.eleven = true; if (R.strong11 && isN(11, 3)) fx.strong11 = true; }
     if (R.twoBack && cnt(15)) fx.twoBack = true;
     if (R.sixBack && cnt(6) && s.elevenBack) fx.sixBack = true;
     let skip = 0;
-    if (R.fiveSkip) skip += cnt(5);
-    if (R.tenSkip) skip += cnt(10);
+    if (R.fiveSkip && cnt(5)) skip += R.fiveSkipCount ? cnt(5) : 1;
+    if (R.tenSkip && cnt(10)) skip += 1; // 10飛び：何枚出しても1人
     if (skip) fx.skip = skip;
     let rv = 0;
     if (R.nineReverse) rv += cnt(9);
@@ -171,38 +200,46 @@
     if (rv % 2) fx.reverse = R.nineReverse && cnt(9) ? 'reverse' : 'qReverse';
     if (R.kReverse && cnt(13)) fx.kReverse = true;
     if (R.sevenPass && cnt(7)) fx.give = cnt(7);
-    if (R.nineReturn && cnt(9)) fx.nineReturn = cnt(9);
+    const nat9 = m.cards.filter((id) => { const c = C.card(id); return !c.joker && c.r === 9; }).length;
+    if (R.nineReturn && effOn && !C.isRun(m) && nat9) fx.nineReturn = nat9; // 階段では起きない・ジョーカーは数えない
     if (R.tenDiscard && cnt(10)) fx.discard = cnt(10);
     if (R.sevenAttach && cnt(7)) fx.attach = cnt(7);
     if (R.queenBomber && cnt(12)) fx.bomber = cnt(12);
     if (R.bloodyMary && isN(12, 3)) fx.bloody = true;
     if (R.death && isN(4, 3)) fx.death = true;
-    if (R.thief && isN(4, 3)) fx.thief = true;
+    if (R.thief && isN(4, 3) && !(s.prevOrder && s.prevOrder[0] === seat)) fx.thief = true; // 前回の大富豪は使えない
     if (R.deathSentence && isN(4, 4)) fx.sentence = true;
-    if (R.countdown && cnt(4) && s.prevOrder && s.prevOrder[s.n - 1] === seat && !s.countdown) fx.countdown = true;
+    if (R.countdown && isN(4, 1) && !m.jokers && s.prevOrder && s.prevOrder[s.n - 1] === seat && !s.countdown) fx.countdown = true;
     const single = m.type === 'group' && m.n === 1 && !m.jokers;
     if (R.redFive && single && m.rank === 5 && C.isRed(m.suits[0])) fx.redFive = true;
     if (R.fiveColor && single && m.rank === 5) fx.fiveColor = C.colorOf(m.suits[0]);
     if (R.damian && isN(6, 3)) fx.damian = true;
     if (R.satan && isN(6, 3)) fx.satan = true;
-    if (R.blackSevenDraw && effOn) { const b = m.cards.filter((id) => { const c = C.card(id); return !c.joker && c.r === 7 && C.isBlack(c.s); }).length; if (b) fx.blackDraw = b; }
+    if (R.blackSevenDraw && effOn) {
+      const b = m.cards.filter((id) => { const c = C.card(id); return !c.joker && c.r === 7 && C.isBlack(c.s); }).length;
+      // 手の総枚数分。黒7で上がった場合・捨て山がその枚数以下なら起きない
+      if (b && s.players[seat].hand.length > m.cards.length && s.discard.length > m.cards.length) fx.blackDraw = m.cards.length;
+    }
     if (R.nineShuffle && isN(9, 2) && s.n >= 4) fx.shuffle = true;
-    if (R.galaxy && isN(9, 3)) fx.galaxy = true;
-    if (R.nineBet && cnt(9)) { fx.bet = true; if (!fx.cut) fx.cut = 'bet'; }
+    if (R.galaxy && isN(9, 3) && s.discard.length > 1 && s.players[seat].hand.length - 3 > 1) fx.galaxy = true;
+    if (R.nineBet && cnt(9)) { fx.bet = cnt(9); if (!fx.cut) fx.cut = 'bet'; }
     if (R.zombie && isN(3, 3)) fx.zombie = true;
-    if (R.salvage && cnt(3)) fx.salvage = true;
+    if (R.salvage && cnt(3) && !C.isRun(m)) fx.salvage = true;
     if (R.qLove && cnt(12) && m.type === 'group') fx.qLove = cnt(12);
     if (R.qUnlock && cnt(12)) fx.qUnlock = true;
     if (R.kingPastor && cnt(13)) fx.kingPastor = true;
     if (R.kingPrivilege && isN(13, 3)) fx.privilege = true;
     if (R.reKing && cnt(13)) fx.reKing = cnt(13);
+    if (R.jeanne && cnt(12) && !C.isRun(m)) fx.jeanne = cnt(12);
     if (R.nero && isN(13, 3)) fx.nero = true;
     if (R.arthur && isN(13, 3)) fx.arthur = true;
     if (R.blackMarket && isN(14, 3)) fx.blackMarket = true;
     if (R.aTax && prevF && cnt(14) && !['catapult', 'guerrilla', 'oikaku'].includes(kind)) fx.aTax = true;
-    if (R.nextAce && cnt(14)) fx.nextAce = true;
+    if (R.nextAce && cnt(14) && !C.isRun(m) && s.players[seat].hand.length > m.cards.length) fx.nextAce = true;
     if (R.tyrant && cnt(15)) fx.tyrant = true;
     if ((s.customFx || []).some((e) => e.type === 'noEffect')) Object.keys(fx).forEach((k) => { if (k !== 'rev' && k !== 'revLock') delete fx[k]; });
+    // オーメン：ラウンド終了まで、カードを出して起きる効果は全て無効（上がりの判定は別）
+    if (s.omen) Object.keys(fx).forEach((k) => { if (k !== 'win' && k !== 'lucky') delete fx[k]; });
     const trig = L.customTrig(s, m, seat, R);
     if (trig.length) {
       fx.custom = trig.map((c) => c.id);
@@ -228,7 +265,7 @@
       const k = cur.played.posRanks.filter((r) => r === 8).length || 1;
       if (R.fourStop && k <= 2 && nat(4).length >= 2 * k) opts.push({ v: 'fourStop', label: `4止め（4を${2 * k}枚）`, cards: nat(4).slice(0, 2 * k) });
       if (R.sevenCounter && nat(7).length >= k) opts.push({ v: 'sevenCounter', label: `7カウンター（7を${k}枚）`, cards: nat(7).slice(0, k) });
-      if (R.tenReturn) {
+      if (R.tenReturn && cur.played.type === 'group' && !cur.played.jokers && cur.played.rank === 8) {
         const suits = cur.played.cards.map(C.card).filter((c) => !c.joker && c.r === 8).map((c) => c.s);
         const t = nat(10).find((id) => suits.includes(C.card(id).s));
         if (t) opts.push({ v: 'tenReturn', label: `10返し（${C.cardLabel(t)}）`, cards: [t] });
@@ -270,6 +307,24 @@
     hand(i) { return this.s.players[i].hand; }
     take(i, ids) { const p = this.s.players[i]; p.hand = p.hand.filter((id) => !ids.includes(id)); }
     giveTo(i, ids) { const p = this.s.players[i]; ids.forEach((id) => { if (!p.hand.includes(id)) p.hand.push(id); }); C.sortHand(p.hand, NORMAL); }
+    recordEvasion(seat, keptHand, given) {
+      const s = this.s, R = this.R;
+      if (!R.datsuzei) return;
+      const val = (id) => C.cardVal(id, NORMAL, {});
+      const g = R.jokerExempt ? given.filter((id) => !C.card(id).joker) : given;
+      if (!g.length) return;
+      const minG = Math.min(...g.map(val));
+      const kept = keptHand.filter((id) => !(R.jokerExempt && C.card(id).joker) && val(id) > minG);
+      if (kept.length) { s.evaders = (s.evaders || []).filter((e) => e.seat !== seat); s.evaders.push({ seat, kept }); }
+    }
+    jeanneAside(seat, k) {
+      const s = this.s;
+      const ks = this.hand(seat).filter((id) => { const c = C.card(id); return !c.joker && c.r === 13; }).slice(0, k);
+      if (!ks.length) return;
+      this.take(seat, ks); s.fieldAll.push(...ks);
+      this.msg('ジャンヌダルク', `${this.nm(seat)}が${ks.map(C.cardLabel).join('・')}を脇に置いた`, '#ffb0e0');
+      this.move(seat, 'pile', ks.length, ks);
+    }
     drawRandom(seat, k) {
       const s = this.s;
       let got = 0;
@@ -283,7 +338,7 @@
     }
     whoMustAct() {
       const s = this.s;
-      if (s.phase === 'rogue' && s.rogue) return Object.keys(s.rogue.offers).map(Number).filter((i) => s.rogue.chosen[i] === undefined);
+      if (s.phase === 'rogue' && s.rogue) return Object.keys(s.rogue.offers).map(Number).filter((i) => !L.rogueDone(s, s.rogue, i));
       if (s.pending) return [s.pending.seat];
       if (s.phase === 'play' && s.turn >= 0) return [s.turn];
       return [];
@@ -296,8 +351,9 @@
       if (s.prevOrder) {
         if (R.seatChange === 'random') shuffle(s.seatOrder);
         else if (R.seatChange === 'rank') s.seatOrder = s.prevOrder.slice();
+        else if (R.seatChange === 'rankRev') s.seatOrder = s.prevOrder.slice().reverse();
       }
-      const deck = shuffle(C.makeDeck(R.jokers));
+      const deck = shuffle(C.makeDeck(R.jokers).filter((id) => !(s.permRemoved || []).includes(id))); // 強化8切りで除外したカードは使わない
       s.deckIds = deck.slice();
       s.players.forEach((p) => Object.assign(p, { hand: [], done: false, place: null, foul: false, fallen: false, lost: null }));
       const rem = deck.length % n;
@@ -312,7 +368,8 @@
         dir: 1, finishOrder: [], bottom: [], fallen: [], queue: [], pending: null, cur: null, mustCard: null, mustPlay: false, leaderPassCount: 0,
         yoyuuSeat: -1, skipTurns: Array(n).fill(0), sentenced: Array(n).fill(false), damian: false, countdown: null, guillotine: null, kRev: false,
         aceLeader: null, salvageSeat: null, strong11Next: false, pendingRev: false, reliefUsed: Array(n).fill(false), evaders: [], gekokujo: false,
-        revField: false, playedBy: {}, customFx: [], turn: -1, tmp: { got: {}, trade: {}, nero: {}, kp: {} }, fellThisRound: false });
+        revField: false, playedBy: {}, customFx: [], turn: -1, tmp: { got: {}, trade: {}, nero: {}, kp: {} }, fellThisRound: false,
+        luckyField: false, sentenceField: false, omen: false, elevenUsed: false, aside: [] });
       this.ev('round', { round: s.round });
       const Q = s.queue;
       const prev = s.prevOrder;
@@ -325,7 +382,16 @@
           this.msg('天変地異', `${this.nm(poor)} ⇄ ${this.nm(rich)}`, '#c58bff', true);
         } else if (R.exchange) {
           let bonus = 0;
-          if (R.defense === 'defense' && s.richStreak >= 2) bonus += 1;
+          let fixedTop = 0;
+          if (R.defense === 'defense') {
+            // 大貧民から大富豪になった人は3枚。そのまま大富豪を守っても3枚
+            const h = s.history || [];
+            const rose = h.length >= 2 && h[h.length - 2][n - 1] === rich;
+            if (rose) s.def3 = rich;
+            else if (s.def3 !== rich || s.richStreak < 2) s.def3 = null;
+            if (s.def3 === rich) fixedTop = 3;
+            else if (s.richStreak >= 2) bonus += 1;
+          }
           if (R.defense === 'royal' && s.richStreak >= 2) bonus += s.richStreak - 1;
           if (R.miyakoTax && s.lastFallen) bonus += 1;
           let pairs;
@@ -339,7 +405,7 @@
               const k = K[names[i]];
               if (k && names[n - 1 - i].includes('貧民')) pairs.push([prev[i], prev[n - 1 - i], k]);
             }
-            if (pairs.length) pairs[0][2] += bonus;
+            if (pairs.length) pairs[0][2] = (fixedTop || pairs[0][2]) + bonus;
           }
           if (R.exchangeOrder === 'simul' && !R.fuseKoukan) {
             // 同時交換：上位は受け取る前に返すカードを選ぶ → 全員一斉に交換
@@ -361,14 +427,19 @@
             else { const k = Math.min(kk, this.hand(p).length); if (k) Q.push({ kind: 'cards', purpose: 'tribute', strict: true, seat: p, to: r, min: k, max: k, title: '献上', desc: `${this.nm(r)}に渡す最強のカードを${k}枚選んでください（光っているカードから）` }); }
             Q.push({ auto: true, purpose: 'mk', make: 'return', seat: r, to: p, k: kk });
           });
-          if (R.torihiki && n === 6 && UD.rankNames(n, R)[2] === '平民') {
-            [prev[2], prev[3]].forEach((a, i, arr) => Q.push({ kind: 'cards', purpose: 'trade', seat: a, to: arr[1 - i], min: 1, max: 1, title: '取引', desc: `平民同士の取引：${this.nm(arr[1 - i])}に渡すカードを1枚選択` }));
-            Q.push({ auto: true, purpose: 'tradeApply', a: prev[2], b: prev[3] });
+          if (R.torihiki) {
+            // 平民が2人以上いるとき：同じ数字・別マークのカード同士を交換できる
+            const names = UD.rankNames(n, R);
+            const heimin = prev.filter((x, i) => names[i] === '平民');
+            for (let i = 0; i + 1 < heimin.length; i += 2) {
+              const a = heimin[i], b = heimin[i + 1];
+              Q.push({ kind: 'cards', purpose: 'tradeOffer', seat: a, to: b, min: 0, max: 1, title: '取引', desc: `${this.nm(b)}と取引できます。出すカードを1枚選んでください（同じ数字で別のマークのカードと交換。しない場合は何も選ばずに決定）` });
+              Q.push({ auto: true, purpose: 'mk', make: 'tradeAnswer', seat: b, from: a });
+            }
           }
           if (R.dokkinhou) Q.push({ auto: true, purpose: 'dokkin', seat: rich });
         }
-        if (R.guillotine) Q.push({ kind: 'choice', purpose: 'guillotineSet', seat: poor, title: 'ギロチン時計', desc: 'カウンターの数を決めてください（0にするパスをした人が負け）',
-          options: [10, 20, 30, 40, 50].map((v) => ({ v, label: String(v) })) });
+        if (R.guillotine) Q.push(numChoice('guillotineSet', poor, 'ギロチン時計', 'nを決めてください（10〜50）。誰かがパスするたびにカウンターが1減り、n回目にパスした人が負けになります', 10, 50));
       }
       Q.push({ auto: true, purpose: 'beginPlay' });
       this.runQueue();
@@ -385,6 +456,7 @@
         }
       } else leader = mode === 'poor' ? s.prevOrder[s.n - 1] : s.prevOrder[0];
       if (leader < 0) leader = Math.floor(Math.random() * s.n);
+      if ((s.lastFallenSeats || []).includes(leader)) leader = this.nextActive(leader); // 都落ちした人は最初の親になれない
       if (R.yoyuu && s.prevOrder) s.yoyuuSeat = s.prevOrder[0];
       s.turn = leader;
       this.ev('start', { seat: leader, card: s.mustCard });
@@ -403,25 +475,42 @@
     startRogue() {
       const s = this.s;
       s.picks = s.picks || {};
-      const offers = {};
+      s.picksAll = s.picksAll || [];
+      const offers = {}, need = {};
+      const loser = s.prevOrder ? s.prevOrder[s.n - 1] : -1;
       s.players.forEach((p, i) => {
-        const pool = L.roguePool(s, i);
-        for (let k = pool.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pool[k], pool[j]] = [pool[j], pool[k]]; }
-        if (pool.length) offers[i] = pool.slice(0, 3);
+        const o = this.rogueOffer(i, []);
+        if (o.length) { offers[i] = o; need[i] = i === loser ? Number(this.R.rogueLoser) || 1 : 1; }
       });
       if (!Object.keys(offers).length) { this.startRound(); return; }
       s.phase = 'rogue';
       s.pending = null;
-      s.rogue = { offers, chosen: {}, round: s.round + 1 };
+      s.rogue = { offers, chosen: {}, need, round: s.round + 1, scope: this.R.rogueScope || 'choose' };
       this.ev('rogueStart', { round: s.round + 1 });
     }
-    doRogue(seat, v) {
+    rogueOffer(i, skip) {
+      const pool = L.roguePool(this.s, i, skip);
+      for (let k = pool.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pool[k], pool[j]] = [pool[j], pool[k]]; }
+      return pool.slice(0, 3);
+    }
+    doRogue(seat, v, all) {
       const s = this.s, rg = s.rogue;
-      if (!rg || !rg.offers[seat] || rg.chosen[seat] !== undefined || !rg.offers[seat].includes(v)) return false;
-      rg.chosen[seat] = v;
-      if (Object.keys(rg.offers).every((i) => rg.chosen[i] !== undefined)) {
-        Object.entries(rg.chosen).forEach(([i, id]) => { (s.picks[i] = s.picks[i] || []).push(id); });
-        this.ev('roguePicked', { picks: Object.assign({}, rg.chosen) });
+      if (!rg || !rg.offers[seat] || L.rogueDone(s, rg, seat) || !rg.offers[seat].includes(v)) return false;
+      const scope = rg.scope || 'choose';
+      const toAll = scope === 'all' ? true : scope === 'self' ? false : !!all;
+      const list = (rg.chosen[seat] = rg.chosen[seat] || []);
+      list.push({ id: v, all: toAll });
+      // 最下位など、まだ獲得できる場合は新しい3択を出す
+      if (!L.rogueDone(s, rg, seat)) {
+        const o = this.rogueOffer(seat, list.map((x) => x.id));
+        if (o.length) rg.offers[seat] = o; else rg.need[seat] = list.length;
+      }
+      if (Object.keys(rg.offers).every((i) => L.rogueDone(s, rg, i))) {
+        Object.entries(rg.chosen).forEach(([i, l]) => l.forEach((x) => {
+          if (x.all) { if (!s.picksAll.includes(x.id)) s.picksAll.push(x.id); this.R[x.id] = true; }
+          else (s.picks[i] = s.picks[i] || []).push(x.id);
+        }));
+        this.ev('roguePicked', { picks: JSON.parse(JSON.stringify(rg.chosen)) });
         s.rogue = null;
         this.startRound();
       }
@@ -457,7 +546,7 @@
       const s = this.s;
       try {
         if (!a) return false;
-        if (a.t === 'rogue') return s.phase === 'rogue' && this.doRogue(seat, a.v);
+        if (a.t === 'rogue') return s.phase === 'rogue' && this.doRogue(seat, a.v, a.all);
         if (a.t === 'resolve') {
           if (!s.pending || s.pending.seat !== seat) return false;
           const ok = this.resolve(a.v);
@@ -492,6 +581,23 @@
         pick = s.field ? cands[0] : cands[cands.length - 1];
       }
       const { m, k: kind } = pick;
+      // 脱税：献上したカードより強いカード（献上時に持っていたもの）を出したら発覚
+      if (R.datsuzei) {
+        const ev = (s.evaders || []).find((e) => e.seat === seat);
+        if (ev && ids.some((id) => ev.kept.includes(id))) {
+          s.evaders = s.evaders.filter((e) => e !== ev);
+          this.msg('脱税発覚', `${this.nm(seat)}は献上したカードより強い${ids.filter((id) => ev.kept.includes(id)).map(C.cardLabel).join('・')}を持っていた`, '#ff3355', true);
+          if (this.R.datsuzeiPenalty === 'redo') {
+            this.msg('ゲーム無効', '開始時の階級で配り直します', '#ff3355', true);
+            s.round--;
+            this.startRound();
+            return true;
+          }
+          this.lose(seat, '脱税');
+          if (s.phase === 'play' && s.turn === seat) this.advance(seat, 0);
+          return true;
+        }
+      }
       this.take(seat, ids);
       s.mustCard = null; s.mustPlay = false; s.leaderPassCount = 0;
       if (s.customFx && s.customFx.length) s.customFx = s.customFx.filter((e) => e.until !== 'next'); // 「次のカードが出されるまで」
@@ -500,7 +606,7 @@
       const fx = L.computeFx(s, m, kind, seat, R);
       if (prevF) {
         if (kind === 'guerrilla') s.lock = Object.assign({}, s.lock, { guerrilla: m.rank });
-        else if (['normal', 'lead'].includes(kind)) s.lock = C.nextLock(prevF, m, s, R);
+        else if (['normal', 'lead'].includes(kind) && !s.omen) s.lock = C.nextLock(prevF, m, s, R); // オーメン中はしばりも起きない
       }
       let newF = m;
       if (kind === 'catapult') newF = C.makeGroup(prevF.cards.filter((id) => s.fieldAll.includes(id) && !m.cards.includes(id)).concat(m.cards), R) || m;
@@ -510,12 +616,23 @@
       s.fieldAll.push(...m.cards);
       m.cards.forEach((id) => (s.playedBy[id] = seat));
       s.pile.push({ seat, m: newF });
+
       if (s.pile.length > 4) s.pile.shift();
       s.revField = !!fx.rev;
       if (!R.lockPass) s.passed.fill(false);
       s.passed[seat] = false;
-      if (s.countdown) { s.countdown.left--; if (s.countdown.left <= 0) { s.countdown = null; this.msg('カウントダウン終了', '', '#b6b6c8'); } }
       this.ev('play', { seat, cards: m.cards, name: C.meldName(newF), left: p.hand.length });
+      // どかん（特殊効果より先に判定。今の手番に近い人から上位）
+      const dk = L.dokanWinners(s, seat);
+      if (dk.length) {
+        const tot = L.sum(s.fieldAll);
+        dk.forEach((w) => {
+          if (s.phase !== 'play') return;
+          this.msg('どかん！', `${this.nm(w)}：場の合計 ${tot} ＝ 手札の合計`, '#ff7a2f', true);
+          this.finish(w, null, true, true);
+        });
+        if (s.phase !== 'play') return true;
+      }
       s.cur = { seat, m: newF, played: m, kind, fx, prevF, prevLock, prevOwner };
       // 割り込み
       const Q = [];
@@ -541,14 +658,17 @@
       const pl = (s.customFx || []).find((e) => e.type === 'passLose' && e.targets.includes(seat));
       if (pl) { this.lose(seat, pl.name); lost = true; }
       else if (s.field && s.damian) { this.lose(seat, 'ダミアン'); lost = true; }
-      else if (s.sentenced[seat]) { this.lose(seat, '死の宣告'); lost = true; }
-      else if (s.countdown && s.countdown.left > 0 && seat !== s.countdown.by) { this.lose(seat, '終焉のカウントダウン'); lost = true; }
+      else if (s.sentenced[seat] && !s.sentenceField) { this.lose(seat, '死の宣告'); lost = true; }
+      if (!lost && s.countdown && s.countdown.left > 0) {
+        if (s.countdown.left === 1) { s.countdown = null; this.lose(seat, '終焉のカウントダウン'); lost = true; }
+        else { s.countdown.left--; this.msg('終焉のカウントダウン', `残り ${s.countdown.left}`, '#b6b6c8'); }
+      }
       if (!lost && R.guillotine && s.guillotine != null) {
         s.guillotine--;
         if (s.guillotine <= 0) { s.guillotine = null; this.lose(seat, 'ギロチン時計'); lost = true; }
       }
       if (s.phase !== 'play') return true;
-      if (!lost) this.ev('pass', { seat, g: s.guillotine });
+      if (!lost) this.ev('pass', { seat, g: s.guillotine, cd: s.countdown ? s.countdown.left : null });
       if (s.yoyuuSeat === seat) s.yoyuuSeat = -1;
       s.mustCard = null;
       if (s.field) { s.passed[seat] = true; this.advance(seat, 0); }
@@ -595,11 +715,12 @@
           s.revCount = (s.revCount || 0) + 1;
         }
         if (fx.revLock) { s.revLocked = true; if (fx.rev !== 'omen') lab.push('revLock'); }
+        if (fx.rev === 'omen') { s.omen = true; s.lock = {}; s.streak = {}; }
         if (fx.religion) { s.religion = !s.religion; lab.push('religion'); }
         if (fx.abs) { s.absRank = fx.abs; lab.push('abs'); }
         if (fx.cut && UD.FX_INFO[fx.cut]) lab.push(fx.cut);
         if (!fx.cut) {
-          if (fx.eleven) { s.elevenBack = !s.elevenBack; lab.push(fx.strong11 ? 'strong11' : 'eleven'); if (fx.strong11) s.strong11Next = true; }
+          if (fx.eleven) { s.elevenBack = !s.elevenBack; s.elevenUsed = true; lab.push(fx.strong11 ? 'strong11' : 'eleven'); if (fx.strong11) s.strong11Next = true; }
           if (fx.twoBack) { s.elevenBack = !s.elevenBack; lab.push('twoBack'); }
           if (fx.sixBack) { s.elevenBack = false; lab.push('sixBack'); }
         }
@@ -621,17 +742,20 @@
         if (fx.skip) lab.push(R.fiveSkip && cur.played.posRanks.includes(5) ? 'skip' : 'tenSkip');
         if (fx.reverse) lab.push(fx.reverse);
         if (fx.kReverse) { if (!s.kRev) { s.kRev = true; s.dir *= -1; } lab.push('kReverse'); }
-        if (fx.countdown) { s.countdown = { left: 3, by: seat }; lab.push('countdown'); }
+        if (fx.countdown) lab.push('countdown');
+        if (fx.lucky) s.luckyField = true;
+        if (fx.sentence) s.sentenceField = true;
         if (fx.damian) { s.damian = true; lab.push('damian'); }
         if (fx.salvage) { s.salvageSeat = seat; lab.push('salvage'); }
         if (fx.arthur) { s.arthur = true; lab.push('arthur'); }
         if (fx.nextAce) { s.aceLeader = seat; lab.push('nextAce'); }
         ['give', 'nineReturn', 'discard', 'attach', 'bomber', 'bloody', 'death', 'thief', 'sentence', 'redFive', 'satan', 'blackDraw', 'shuffle', 'galaxy',
-          'zombie', 'qLove', 'kingPastor', 'privilege', 'reKing', 'nero', 'blackMarket', 'aTax', 'tyrant', 'bet'].forEach((k) => { if (fx[k]) lab.push(k); });
+          'zombie', 'qLove', 'kingPastor', 'privilege', 'reKing', 'nero', 'blackMarket', 'aTax', 'tyrant', 'bet', 'jeanne'].forEach((k) => { if (fx[k]) lab.push(k); });
         if (fx.win === 'lucky') lab.push('lucky');
         (fx.custom || []).forEach((id) => { const c = (R.custom || []).find((x) => x.id === id); if (c) lab.push('c:' + (c.name || '自作ルール')); });
       }
       if (lab.length) this.ev('fx', { seat, fx: [...new Set(lab)] });
+      if (fx.jeanne && !fx.win) this.jeanneAside(seat, fx.jeanne);
       if (fx.win) { this.finish(seat, null, true); cur.finished = true; }
       else if (!p.hand.length) { this.finish(seat, cur.played); cur.finished = true; }
       if (s.phase !== 'play') return;
@@ -643,7 +767,8 @@
       if (fx.discard) mk('discard', { k: fx.discard });
       if (fx.attach) mk('attach', { k: fx.attach });
       if (fx.bomber) mk('bomber', { k: fx.bomber });
-      if (fx.bloody) Q.push({ auto: true, purpose: 'strip', seat, k: 2, name: 'ブラッディメアリ' });
+      if (fx.countdown) Q.push(numChoice('countdownSet', seat, '終焉のカウントダウン', 'nを指定してください（4〜10）。誰かがパスするたびに1減り、1のときにパスした人が負けになります', 4, 10));
+      if (fx.bloody) Q.push({ auto: true, purpose: 'strip', seat, k: 2, name: 'ブラッディメアリ', aside: true });
       if (fx.death) Q.push({ auto: true, purpose: 'strip', seat, k: 1, name: 'DEATH' });
       if (fx.thief) mk('thief');
       if (fx.sentence) mk('sentence');
@@ -656,12 +781,12 @@
       if (fx.satan) mk('pile', { k: 1, why: 'satan' });
       if (fx.qLove) mk('pile', { k: fx.qLove, why: 'qLove' });
       if (fx.galaxy) mk('galaxyOut');
-      if (fx.reKing) Q.push({ auto: true, purpose: 'draw', seat, k: fx.reKing, name: 'Re:KING' });
+      if (fx.reKing) Q.push({ auto: true, purpose: 'reKing', seat, k: fx.reKing });
       if (fx.blackDraw) Q.push({ auto: true, purpose: 'draw', seat, k: fx.blackDraw, name: '黒7' });
       if (fx.tyrant) Q.push({ auto: true, purpose: 'tyrant', seat });
       if (fx.aTax) Q.push({ auto: true, purpose: 'aTax', seat });
       if (fx.shuffle) mk('shuffle');
-      if (fx.bet) mk('bet');
+      for (let i = 0; i < (fx.bet || 0); i++) mk('bet');
       (fx.custom || []).forEach((id) => Q.push({ auto: true, purpose: 'customApply', rid: id, seat }));
       Q.push({ auto: true, purpose: 'finalize' });
       s.queue.push(...Q);
@@ -676,6 +801,7 @@
       if (fx.yuugou) { s.skipTurns[seat] += 1; if (cur.prevOwner >= 0 && cur.prevOwner !== seat) s.skipTurns[cur.prevOwner] += 2; }
       if (fx.spadeOwner != null) { this.advance(fx.spadeOwner, 0); return; }
       if (fx.cut) { this.clearField(fx.cutLeader != null ? fx.cutLeader : seat, fx.cut === 'strongEight'); return; }
+      if (fx.shuffle) { this.clearField(this.nextActive(seat)); return; } // 9シャッフル：新しい次の人が親
       if (R.agariNagashi && cur.finished) { this.clearField(this.nextActive(seat)); return; }
       if ((fx.qLove || fx.extraTurn) && !s.players[seat].done) { s.turn = seat; s.passed[seat] = false; return; }
       this.advance(seat, (fx.skip || 0) + (fx.aTax ? 1 : 0));
@@ -766,11 +892,7 @@
             const used = moves.filter((m) => m.from === p).flatMap((m) => m.ids);
             const pool = this.hand(p).filter((id) => !used.includes(id));
             const trib = sim['t' + i] ? sim['t' + i].filter((id) => pool.includes(id)) : strongestOf(pool, ret.length, R.jokerExempt);
-            if (sim['t' + i]) {
-              const best = strongestOf(pool, trib.length, R.jokerExempt);
-              const minBest = Math.min(...best.map((id) => C.cardVal(id, NORMAL, {})));
-              if (trib.some((id) => C.cardVal(id, NORMAL, {}) < minBest)) s.evaders.push(p);
-            }
+            if (sim['t' + i] && R.datsuzei) this.recordEvasion(p, pool.filter((id) => !trib.includes(id)), trib);
             moves.push({ from: r, to: p, ids: ret }, { from: p, to: r, ids: trib });
           });
           moves.forEach((m) => this.take(m.from, m.ids));
@@ -785,7 +907,12 @@
         }
         case 'tradeApply': {
           const a = s.tmp.trade[st.a], b = s.tmp.trade[st.b];
-          if (a && b) { this.take(st.a, [a]); this.take(st.b, [b]); this.giveTo(st.a, [b]); this.giveTo(st.b, [a]); this.msg('取引', `${this.nm(st.a)} ⇄ ${this.nm(st.b)}`); }
+          if (a && b) {
+            this.take(st.a, [a]); this.take(st.b, [b]); this.giveTo(st.a, [b]); this.giveTo(st.b, [a]);
+            this.msg('取引', `${this.nm(st.a)}の${C.cardLabel(a)} ⇄ ${this.nm(st.b)}の${C.cardLabel(b)}`, '#7ee3ff');
+            this.move(st.a, st.b, 1); this.move(st.b, st.a, 1);
+          } else this.msg('取引', '取引は成立しなかった', '#888');
+          s.tmp.trade = {};
           break;
         }
         case 'dokkin': {
@@ -809,7 +936,7 @@
           s.seatOrder.forEach((i) => {
             if (i === st.seat || s.players[i].done) return;
             const ids = strongestOf(this.hand(i), st.k, false);
-            if (ids.length) { this.take(i, ids); s.discard.push(...ids); hits.push(i); this.move(i, 'discard', ids.length, ids); }
+            if (ids.length) { this.take(i, ids); (st.aside ? s.fieldAll : s.discard).push(...ids); hits.push(i); this.move(i, 'discard', ids.length, ids); }
           });
           this.msg(st.name, `他の全員が最強のカードを${st.k}枚捨てた`, '#a01030');
           this.checkEmpty();
@@ -817,8 +944,19 @@
         }
         case 'draw': { const g = this.drawRandom(st.seat, st.k); if (g) this.msg(st.name, `${this.nm(st.seat)}が捨て山から${g}枚拾った`); break; }
         case 'tyrant': {
-          s.seatOrder.forEach((i) => { if (i !== st.seat && !s.players[i].done) this.drawRandom(i, 1); });
-          this.msg('暴君', '他の全員が捨て山から1枚拾った', '#a01030');
+          // 革命中は出した本人だけが拾う。捨て山が足りなければ不発
+          const who = s.revolution ? [st.seat] : s.seatOrder.filter((i) => i !== st.seat && !s.players[i].done);
+          if (!who.length || s.discard.length < who.length) { this.msg('暴君', '捨て山が足りず不発', '#888'); break; }
+          who.forEach((i) => this.drawRandom(i, 1));
+          this.msg('暴君', s.revolution ? `革命中：${this.nm(st.seat)}が捨て山から1枚拾った` : '他の全員が捨て山から1枚拾った', '#a01030');
+          break;
+        }
+        case 'reKing': {
+          // 場の全員が、出したKの枚数分ずつ捨て山から引く。足りなければ不発
+          const who = s.seatOrder.filter((i) => !s.players[i].done || i === st.seat);
+          if (s.discard.length < who.length * st.k) { this.msg('Re:KING', '捨て山が足りず不発', '#888'); break; }
+          who.forEach((i) => this.drawRandom(i, st.k));
+          this.msg('Re:KING', `全員が捨て山から${st.k}枚ずつ引いた`, '#ffd36b');
           break;
         }
         case 'aTax': {
@@ -877,17 +1015,18 @@
           const to = st.make === 'give' ? this.nextActive(seat) : this.nextActive(seat, -s.dir);
           if (to < 0 || to === seat) return null;
           const k = Math.min(st.k, h.length);
-          return { kind: 'cards', purpose: 'give', seat, to, min: 0, max: k, title: st.make === 'give' ? '7渡し' : '9戻し', desc: `${this.nm(to)}に渡すカードを${k}枚まで選んでください`, needHand: true };
+          return { kind: 'cards', purpose: 'give', seat, to, min: k, max: k, title: st.make === 'give' ? '7渡し' : '9戻し', desc: `${this.nm(to)}に渡すカードを${k}枚選んでください`, needHand: true };
         }
         case 'discard': case 'attach': {
           if (!h.length) return null;
           const k = Math.min(st.k, h.length);
-          return { kind: 'cards', purpose: 'discard', seat, min: 0, max: k, title: st.make === 'discard' ? '10捨て' : '7付け', desc: `捨てるカードを${k}枚まで選んでください`, needHand: true };
+          if (st.make === 'attach') return { kind: 'cards', purpose: 'attach', seat, min: k, max: k, title: '7付け', desc: `場に添えるカードを${k}枚選んでください（場の強さには影響しません）`, needHand: true };
+          return { kind: 'cards', purpose: 'discard', seat, min: 0, max: k, title: '10捨て', desc: `捨てるカードを${k}枚まで選んでください`, needHand: true };
         }
         case 'bomber': return { kind: 'ranks', purpose: 'bomber', seat, min: 1, max: st.k, title: '12ボンバー', desc: `全員の手札から消す数字を${st.k}つまで選んでください` };
         case 'thief': {
           const list = [...new Set([this.nextActive(seat, 1), this.nextActive(seat, -1)])].filter((i) => i >= 0 && i !== seat && this.hand(i).length);
-          return choose('thief', 'シーフ', '最強のカードを奪う相手を選んでください（前後の人）', list);
+          return choose('thief', 'シーフ', '最強のカードをもらう相手を選んでください（前後の人。大貧民からは2枚、それ以外は1枚）', list);
         }
         case 'privilege': {
           const list = [...new Set([this.nextActive(seat, 1), this.nextActive(seat, -1)])].filter((i) => i >= 0 && i !== seat);
@@ -900,7 +1039,7 @@
         case 'shuffle': return { kind: 'order', purpose: 'shuffle', seat, options: s.seatOrder.filter((i) => i !== seat), title: '9シャッフル', desc: 'あなたの次から座る順に、他のプレイヤーを選んでください' };
         case 'galaxyOut': {
           const k = Math.min(2, h.length);
-          return k ? { kind: 'cards', purpose: 'galaxyOut', seat, min: k, max: k, title: '銀河鉄道', desc: `ゲームから除外するカードを${k}枚選んでください（その後捨て山から2枚引く）`, needHand: true } : null;
+          return k ? { kind: 'cards', purpose: 'galaxyOut', seat, min: k, max: k, title: '銀河鉄道', desc: `脇に置くカードを${k}枚選んでください（その後、捨て山から2枚引く。脇のカードは場が流れたら捨て山へ）`, needHand: true } : null;
         }
         case 'pile': {
           const pool = s.discard.filter((id) => s.playedBy[id] !== seat);
@@ -914,9 +1053,22 @@
         case 'nero': {
           const os = others(true);
           if (!os.length) return null;
-          s.tmp.nero = {};
-          return os.map((o) => ({ kind: 'cards', purpose: 'neroDeposit', seat: o, owner: seat, min: 1, max: 1, title: 'ネロ', desc: `${this.nm(seat)}に差し出すカードを1枚選んでください（選ばれたら奪われます）` }))
-            .concat([{ auto: true, purpose: 'mk', make: 'neroPick', seat }]);
+          // 各対戦相手の手札を見て、それぞれから1枚ずつ選んで奪う
+          return os.map((o) => ({ auto: true, purpose: 'mk', make: 'neroFrom', seat, from: o }));
+        }
+        case 'neroFrom': {
+          const cards = this.hand(st.from).slice();
+          return cards.length && !s.players[st.from].done ? { kind: 'pick', purpose: 'neroFrom', seat, from: st.from, cards, min: 1, max: 1, title: 'ネロ', desc: `${this.nm(st.from)}の手札から奪うカードを1枚選んでください` } : null;
+        }
+        case 'tradeAnswer': {
+          const a = s.tmp.trade[st.from];
+          if (!a) return null;
+          const ca = C.card(a);
+          const allow = h.filter((id) => { const c = C.card(id); return !c.joker && !ca.joker && c.r === ca.r && c.s !== ca.s; });
+          if (!allow.length) { this.msg('取引', `${this.nm(seat)}は同じ数字の別マークを持っていない`, '#888'); s.tmp.trade = {}; return null; }
+          return [{ kind: 'cards', purpose: 'tradeAnswer', seat, to: st.from, allow, min: 0, max: 1, title: '取引',
+            desc: `${this.nm(st.from)}が${C.cardLabel(a)}で取引を申し込んでいます。応じるなら同じ数字で別マークのカードを1枚選んでください（応じない場合は何も選ばずに決定）` },
+            { auto: true, purpose: 'tradeApply', a: st.from, b: seat }];
         }
         case 'neroPick': {
           const cards = Object.values(s.tmp.nero).filter((id) => s.players.some((p) => p.hand.includes(id)));
@@ -942,6 +1094,7 @@
       if (st.kind === 'cards') {
         if (!Array.isArray(v) || new Set(v).size !== v.length || v.length < st.min || v.length > st.max || !v.every((id) => h.includes(id))) return false;
         if (st.strict && !L.tributeOK(h, v, R)) return false;
+        if (st.allow && v.some((id) => !st.allow.includes(id))) return false;
         if (st.purpose === 'simulRet' || st.purpose === 'simulTrib') {
           const taken = Object.entries(s.tmp.sim || {}).filter(([k]) => k[0] === (st.purpose === 'simulRet' ? 'r' : 't')).flatMap(([, ids]) => ids);
           if (v.some((id) => taken.includes(id))) return false;
@@ -986,9 +1139,7 @@
         case 'tribute': {
           this.take(seat, v); this.giveTo(st.to, v);
           s.tmp.got[st.to] = v;
-          const best = strongestOf(this.hand(seat).concat(v), v.length, R.jokerExempt);
-          const minBest = Math.min(...best.map((id) => C.cardVal(id, NORMAL, {})));
-          if (v.some((id) => C.cardVal(id, NORMAL, {}) < minBest)) s.evaders.push(seat);
+          this.recordEvasion(seat, this.hand(seat), v);
           this.ev('tribute', { from: seat, to: st.to, count: v.length });
           this.move(seat, st.to, v.length);
           break;
@@ -1027,20 +1178,36 @@
             nr.indiv[d.id] = {};
             if (v.value) s.players.forEach((p) => (nr.indiv[d.id][p.key] = true));
           } else nr[d.id] = v.value;
+          const ex = v.value === true && UD.EXCLUSIVE.find((x) => x.includes(d.id));
+          if (ex) ex.forEach((x) => { if (x !== d.id) nr[x] = false; }); // 併用できないルールはOFF
           this.setRules(nr);
           this.msg('ルール変更', `${this.nm(seat)}：「${d.name}」を${UD.ruleValueLabel(d, v.value)}に`, '#7ee3ff', true);
           break;
         }
-        case 'guillotineSet': s.guillotine = v; this.msg('ギロチン時計', `カウンター ${v} にセット`, '#b6b6c8'); break;
+        case 'guillotineSet': s.guillotine = v; this.msg('ギロチン時計', `${this.nm(seat)}がn=${v}にセット（${v}回目にパスした人が負け）`, '#b6b6c8', true); break;
+        case 'countdownSet': s.countdown = { left: v, by: seat }; this.msg('終焉のカウントダウン', `${this.nm(seat)}がn=${v}を指定`, '#b6b6c8', true); break;
+        case 'tradeOffer': if (v.length) s.tmp.trade[seat] = v[0]; else { s.tmp.trade = {}; this.msg('取引', `${this.nm(seat)}は取引しなかった`, '#888'); } break;
+        case 'tradeAnswer': if (v.length) s.tmp.trade[seat] = v[0]; break;
+        case 'attach':
+          if (!v.length) break;
+          this.take(seat, v); s.fieldAll.push(...v);
+          this.msg('7付け', `${this.nm(seat)}が${v.map(C.cardLabel).join('・')}を場に添えた`, '#7ee3ff');
+          this.move(seat, 'pile', v.length, v);
+          break;
+        case 'neroFrom': {
+          const id = v[0];
+          if (this.hand(st.from).includes(id)) { this.take(st.from, [id]); this.giveTo(seat, [id]); this.move(st.from, seat, 1); this.msg('ネロ', `${this.nm(seat)}が${this.nm(st.from)}から${C.cardLabel(id)}を奪った`); }
+          break;
+        }
         case 'counter': if (v !== 'no') { this.applyCounter(seat, v); s.queue = s.queue.filter((x) => x.purpose !== 'counter'); } break;
         case 'discard': case 'galaxyOut':
           if (!v.length) break;
           this.take(seat, v);
           if (st.purpose === 'galaxyOut') {
-            s.removed.push(...v);
-            this.move(seat, 'out', v.length, v);
             const g = this.drawRandom(seat, 2);
-            this.msg('銀河鉄道', `${v.length}枚を除外し、捨て山から${g}枚引いた`, '#7ea0ff');
+            s.fieldAll.push(...v); // 脇に置く（場が流れたら捨て山へ）
+            this.move(seat, 'pile', v.length, v);
+            this.msg('銀河鉄道', `${v.map(C.cardLabel).join('・')}を脇に置き、捨て山から${g}枚引いた`, '#7ea0ff');
           } else { s.discard.push(...v); this.ev('discard', { seat, cards: v }); this.move(seat, 'discard', v.length, v); }
           break;
         case 'bomber': {
@@ -1054,10 +1221,11 @@
           break;
         }
         case 'thief': {
-          const ids = strongestOf(this.hand(v), 1, false);
+          const k = s.prevOrder && s.prevOrder[s.n - 1] === v ? 2 : 1; // 大貧民からは2枚
+          const ids = strongestOf(this.hand(v), k, false);
           this.take(v, ids); this.giveTo(seat, ids);
-          this.msg('シーフ', `${this.nm(seat)}が${this.nm(v)}の最強カードを奪った`, '#9cff8a');
-          this.move(v, seat, 1);
+          this.msg('シーフ', `${this.nm(v)}が最強のカード${ids.length}枚を${this.nm(seat)}に渡した`, '#9cff8a');
+          this.move(v, seat, ids.length);
           break;
         }
         case 'privilege': {
@@ -1069,10 +1237,12 @@
         }
         case 'sentence': s.sentenced[v] = true; this.msg('死の宣告', `${this.nm(v)}はパスしたら負け`, '#8f8fa8', true); break;
         case 'redFive': {
+          const na = this.hand(seat).length, nb = this.hand(v).length;
           const all = shuffle(this.hand(seat).concat(this.hand(v)));
-          const half = Math.floor(all.length / 2);
-          s.players[seat].hand = C.sortHand(all.slice(0, half), NORMAL);
-          s.players[v].hand = C.sortHand(all.slice(half), NORMAL);
+          // 同じ枚数ずつ。奇数なら元々手札が多かった方に1枚多く
+          const ka = Math.floor(all.length / 2) + (all.length % 2 && na > nb ? 1 : 0);
+          s.players[seat].hand = C.sortHand(all.slice(0, ka), NORMAL);
+          s.players[v].hand = C.sortHand(all.slice(ka), NORMAL);
           this.msg('赤い5', `${this.nm(seat)}と${this.nm(v)}の手札を混ぜて配り直した`, '#ff5a6e');
           break;
         }
@@ -1249,6 +1419,7 @@
       }
     }
     setRules(r) {
+      (this.s.picksAll || []).forEach((id) => (r[id] = true)); // ローグライクで全員に適用したルールは残す
       this.R = r;
       this.s.rules = r;
       this.s.totalRounds = r.rounds;
@@ -1294,9 +1465,10 @@
 
     clearField(leader, toGame) {
       const s = this.s;
-      if (toGame) s.removed.push(...s.fieldAll); else s.discard.push(...s.fieldAll);
+      if (toGame) { s.removed.push(...s.fieldAll); s.permRemoved = (s.permRemoved || []).concat(s.fieldAll); } else s.discard.push(...s.fieldAll);
       s.customFx = (s.customFx || []).filter((e) => e.until !== 'clear');
-      Object.assign(s, { fieldAll: [], field: null, pile: [], lock: {}, streak: {}, revField: false, elevenBack: false, fieldOwner: -1, damian: false, leaderPassCount: 0 });
+      Object.assign(s, { fieldAll: [], field: null, pile: [], lock: {}, streak: {}, revField: false, elevenBack: false, fieldOwner: -1, damian: false, leaderPassCount: 0,
+        luckyField: false, sentenceField: false, elevenUsed: false });
       if (s.strong11Next) { s.elevenBack = true; s.strong11Next = false; }
       s.passed.fill(false);
       if (s.kRev) { s.kRev = false; s.dir *= -1; }
@@ -1313,7 +1485,7 @@
     }
 
     // ===== 上がり・負け =====
-    finish(seat, m, win) {
+    finish(seat, m, win, noFall) {
       const s = this.s, R = this.R, n = s.n;
       const p = s.players[seat];
       if (p.done || s.phase !== 'play') return;
@@ -1336,14 +1508,20 @@
             this.endRound();
             return;
           }
-          if (R.miyakoochi && prev[0] !== seat && !s.players[prev[0]].done) this.fallOut(prev[0], '都落ち');
-          if (R.kyouochi && n >= 4 && prev[0] === seat && !s.players[prev[1]].done) this.fallOut(prev[1], '京落ち');
+          if (!noFall) {
+            if (R.miyakoochi && prev[0] !== seat && !s.players[prev[0]].done) this.fallOut(prev[0], '都落ち');
+            // 京落ち：大富豪が1着なら富豪が負け。都落ちがOFFなら、富豪以外が1着になった時点で富豪が負け
+            const kyou = R.miyakoochi ? prev[0] === seat : prev[1] !== seat;
+            if (R.kyouochi && n >= 4 && kyou && !s.players[prev[1]].done) this.fallOut(prev[1], '京落ち');
+          }
         }
       }
       this.checkRoundEnd();
     }
     fallOut(i, reason) {
       const s = this.s;
+      const h = s.players[i].hand;
+      if (h.length) { s.discard.push(...h); s.players[i].hand = []; } // 手札は捨て山へ
       Object.assign(s.players[i], { done: true, fallen: true });
       s.fallen.push(i);
       s.fellThisRound = true;
@@ -1355,7 +1533,7 @@
       if (p.done) return;
       p.done = true;
       p.lost = reason;
-      s.bottom.push(i);
+      if (reason === 'ダミアン') s.bottom.unshift(i); else s.bottom.push(i); // ダミアンは後からパスした人ほど下位
       this.ev('lose', { seat: i, reason });
       this.checkRoundEnd();
     }
@@ -1381,9 +1559,6 @@
       else order = s.finishOrder.concat(s.bottom.slice().reverse()).concat(s.fallen);
       s.players.forEach((p, i) => { if (!order.includes(i)) order.splice(s.finishOrder.length, 0, i); });
       order = [...new Set(order)];
-      s.evaders.forEach((i) => {
-        if (Math.random() < 0.5) { order = order.filter((x) => x !== i).concat([i]); this.msg('脱税発覚', `${this.nm(i)}は大貧民確定`, '#ff3355', true); }
-      });
       const names = UD.rankNames(s.n, R);
       const zero = UD.zeroIndex(s.n);
       order.forEach((seat, i) => {
@@ -1395,6 +1570,7 @@
       });
       s.richStreak = s.prevOrder && s.prevOrder[0] === order[0] ? s.richStreak + 1 : 1;
       s.lastFallen = s.fellThisRound;
+      s.lastFallenSeats = s.fallen.slice();
       s.keepRev = R.revolutionKeep ? s.revolution : false;
       s.prevOrder = order;
       s.history.push(order.slice());

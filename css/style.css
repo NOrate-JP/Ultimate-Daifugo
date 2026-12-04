@@ -631,3 +631,52 @@ table.hist tr.me td { background: rgba(126, 227, 255, .1); }
   .rCard { min-height: 0; padding: 12px 14px; }
   .rName { font-size: 18px; }
 }
+
+/* ===== ローグライク：自分だけ／全員に ===== */
+.rCard.two { cursor: default; }
+.rCard.two:hover { transform: translateY(-4px); }
+.rBtns { margin-top: auto; display: flex; gap: 8px; }
+.rBtn { flex: 1; text-align: center; padding: 9px 6px; border-radius: 10px; font-weight: 900; font-size: 13px; cursor: pointer; transition: transform .12s, filter .12s; }
+.rBtn.self { background: linear-gradient(180deg, #5d8cff, #3a5fd0); box-shadow: 0 3px 0 #233c8a; }
+.rBtn.all { background: linear-gradient(180deg, #ff8a5b, #e0532a); box-shadow: 0 3px 0 #8f2f12; }
+.rBtn:hover { transform: translateY(-2px); filter: brightness(1.12); }
+.rogueNeed { display: inline-block; margin: 4px auto 0; padding: 3px 12px; border-radius: 999px; background: rgba(255, 211, 107, .18); border: 1px solid rgba(255, 211, 107, .6); color: var(--gold); font-weight: 900; font-size: 13px; }
+.rogueMine.all span { background: rgba(255, 138, 91, .18); border-color: rgba(255, 138, 91, .6); }
+.rvCnt.all { color: #ff9a6b; }
+
+/* ===== 数値を決める（ギロチン時計・終焉のカウントダウン） ===== */
+.numPick { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 6px; }
+.numPick .btn { min-width: 52px; padding: 8px 10px; }
+.numVal { min-width: 84px; text-align: center; font-family: 'Dela Gothic One', sans-serif; font-size: 40px; color: var(--gold); text-shadow: 0 2px 0 #000; }
+.numRange { width: min(320px, 80%); display: block; margin: 4px auto 0; accent-color: #f5c96a; }
+.numRangeLab { width: min(320px, 80%); margin: 0 auto 6px; display: flex; justify-content: space-between; font-size: 11px; opacity: .7; }
+
+/* ===== トランプ：クラシック ===== */
+.card.classic { background: linear-gradient(160deg, #fffefa, #f6f1e4); color: #161616; border: 1px solid #c9c2b0; font-family: Georgia, 'Times New Roman', 'Hiragino Mincho ProN', 'Yu Mincho', serif; overflow: hidden; }
+.card.classic.red { color: #c8102e; }
+.card.classic::before { display: none; }
+.card.classic .ci { position: absolute; left: 5%; top: 3%; width: 18%; text-align: center; line-height: .92; font-weight: 700; font-size: calc(var(--cw) * .22); letter-spacing: -.04em; z-index: 2; }
+.card.classic .ci span { display: block; font-size: calc(var(--cw) * .19); margin-top: 1px; }
+.card.classic .ci2 { left: auto; top: auto; right: 5%; bottom: 3%; transform: rotate(180deg); }
+.card.classic .ci.jk { font-size: calc(var(--cw) * .12); line-height: 1; color: #c8102e; font-weight: 900; }
+.card.classic .ccl { position: absolute; left: 22%; right: 22%; top: 9%; bottom: 9%; }
+.card.classic .pips i { position: absolute; transform: translate(-50%, -50%); font-style: normal; font-size: calc(var(--cw) * .2); line-height: 1; }
+.card.classic .pips i.dn { transform: translate(-50%, -50%) rotate(180deg); }
+.card.classic .pips.ace i { font-size: calc(var(--cw) * .5); }
+.card.classic .courtBox { left: 19%; right: 19%; top: 10%; bottom: 10%; }
+.card.classic .courtBox svg, .card.classic .ccl svg.jester { width: 100%; height: 100%; display: block; }
+.card.classic.joker { background: linear-gradient(160deg, #fffefa, #f6f1e4); }
+.card.classic.joker .ccl { left: 18%; right: 18%; top: 16%; bottom: 16%; }
+.card.back.classic { background: #fff; border: 1px solid #c9c2b0; }
+.card.back.classic::after { content: ''; position: absolute; inset: 6%; border-radius: calc(var(--cw) * .06); border: none;
+  background: repeating-linear-gradient(45deg, #b3122e 0 3px, #fff 3px 4px, #b3122e 4px 7px), #b3122e;
+  background-blend-mode: normal; box-shadow: inset 0 0 0 2px #b3122e, inset 0 0 0 3px #fff; }
+.seat .openHand .card.classic .ci2, .seat .fan .card.classic .ci2 { display: none; }
+/* 小さいカードでは数札のマークを省略して、隅の数字を大きく */
+.seat .openHand .card.classic .ccl, .seat .mini .card.classic .ccl { display: none; }
+.seat .openHand .card.classic .ci { font-size: calc(var(--cw) * .34); width: 34%; }
+.seat .openHand .card.classic .ci span { font-size: calc(var(--cw) * .3); }
+.skinRow { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
+.skinRow .lbl { margin: 0; }
+.skinRow select { flex: 1; }
+.seat .fan .card.back.classic::after { display: block; inset: 8%; }

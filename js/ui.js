@@ -14,6 +14,7 @@
     sortMode: 'str', prevHand: new Set(), log: [], seatEls: [], ruleDraft: null, ruleEditable: false, ruleTab: 0, bomberSel: [], wasMyTurn: false,
   };
   window.UDApp = App;
+  App._render = () => render(); // テスト用
 
   // ===== 共通 =====
   function toast(msg) {
@@ -35,10 +36,66 @@
     const pool = CPU_NAMES.filter((n) => !used.includes(n));
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : 'CPU' + Math.floor(Math.random() * 100);
   }
+  // ===== トランプのスキン（各自の端末に保存） =====
+  App.skin = (() => { try { return localStorage.getItem('ud_skin') || 'simple'; } catch (e) { return 'simple'; } })();
+  // 数札のマークの位置（x: 0=左 1=中央 2=右、y: 0〜1）
+  const PIPS = {
+    1: [[1, .5]], 2: [[1, .12], [1, .88]], 3: [[1, .12], [1, .5], [1, .88]],
+    4: [[0, .12], [2, .12], [0, .88], [2, .88]], 5: [[0, .12], [2, .12], [1, .5], [0, .88], [2, .88]],
+    6: [[0, .12], [2, .12], [0, .5], [2, .5], [0, .88], [2, .88]],
+    7: [[0, .12], [2, .12], [1, .31], [0, .5], [2, .5], [0, .88], [2, .88]],
+    8: [[0, .12], [2, .12], [1, .31], [0, .5], [2, .5], [1, .69], [0, .88], [2, .88]],
+    9: [[0, .12], [2, .12], [0, .37], [2, .37], [1, .5], [0, .63], [2, .63], [0, .88], [2, .88]],
+    10: [[0, .12], [2, .12], [1, .25], [0, .37], [2, .37], [0, .63], [2, .63], [1, .75], [0, .88], [2, .88]],
+  };
+  // 絵札：オリジナルの図案（上下対称）
+  function courtSVG(r, su, red) {
+    const ink = red ? '#c8102e' : '#1b1b1b';
+    const band = { 11: ['#1f4aa8', '#e8b923'], 12: ['#c8102e', '#1f4aa8'], 13: ['#e8b923', '#c8102e'] }[r];
+    const hat = r === 13
+      ? '<path d="M18 17 L20 7 L25 13 L30 5 L35 13 L40 7 L42 17 Z" fill="#e8b923" stroke="#1b1b1b" stroke-width=".8"/><circle cx="30" cy="5" r="1.6" fill="#c8102e"/>'
+      : r === 12
+        ? '<path d="M20 17 Q30 3 40 17 Z" fill="#e8b923" stroke="#1b1b1b" stroke-width=".8"/><circle cx="25" cy="12" r="1.2" fill="#1f4aa8"/><circle cx="30" cy="9" r="1.4" fill="#c8102e"/><circle cx="35" cy="12" r="1.2" fill="#1f4aa8"/>'
+        : '<path d="M19 17 Q22 6 33 8 Q42 9 41 17 Z" fill="#c8102e" stroke="#1b1b1b" stroke-width=".8"/><path d="M33 8 Q44 4 46 12" fill="none" stroke="#1b1b1b" stroke-width="1"/>';
+    const half = `<g>${hat}<ellipse cx="30" cy="22" rx="8" ry="7" fill="#f6dcc0" stroke="#1b1b1b" stroke-width=".8"/>`
+      + `<path d="M26.5 21 h2 M31.5 21 h2" stroke="#1b1b1b" stroke-width=".9"/><path d="M28 25 q2 1.4 4 0" fill="none" stroke="#1b1b1b" stroke-width=".7"/>`
+      + (r === 13 ? '<path d="M24 25 Q30 33 36 25 L36 28 Q30 35 24 28 Z" fill="#8a5a2b"/>' : '')
+      + `<path d="M12 42 L18 29 Q30 25 42 29 L48 42 Z" fill="${band[0]}" stroke="#1b1b1b" stroke-width=".8"/>`
+      + `<path d="M22 42 L26 30 L30 33 L34 30 L38 42 Z" fill="${band[1]}" stroke="#1b1b1b" stroke-width=".6"/>`
+      + `<path d="M16 37 h28" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 2"/>`
+      + `<text x="44" y="38" font-size="9" text-anchor="middle" fill="${ink}">${C.SUIT_CH[su]}</text></g>`;
+    return `<svg class="court" viewBox="0 0 60 84" preserveAspectRatio="none"><rect x="1" y="1" width="58" height="82" rx="2" fill="#fffdf6" stroke="${ink}" stroke-width="1.2"/>`
+      + `${half}<g transform="rotate(180 30 42)">${half}</g><path d="M2 42 H58" stroke="${ink}" stroke-width=".6"/></svg>`;
+  }
+  function classicFace(el, c) {
+    el.classList.add('classic');
+    if (c.joker) {
+      el.innerHTML = '<div class="ci jk">J<br>O<br>K<br>E<br>R</div><div class="ccl"><svg class="jester" viewBox="0 0 60 70"><path d="M30 34 L10 10 Q6 26 18 36 Z M30 34 L50 10 Q54 26 42 36 Z M30 34 L30 4 Q20 20 24 34 Z" fill="#c8102e" stroke="#1b1b1b" stroke-width="1"/>'
+        + '<circle cx="10" cy="10" r="3" fill="#e8b923"/><circle cx="50" cy="10" r="3" fill="#e8b923"/><circle cx="30" cy="4" r="3" fill="#e8b923"/><ellipse cx="30" cy="46" rx="11" ry="12" fill="#f6dcc0" stroke="#1b1b1b"/>'
+        + '<path d="M24 44 h3 M33 44 h3" stroke="#1b1b1b" stroke-width="1.2"/><path d="M24 50 q6 6 12 0" fill="none" stroke="#c8102e" stroke-width="1.4"/><path d="M14 62 L30 56 L46 62 L30 70 Z" fill="#1f4aa8" stroke="#1b1b1b"/></svg></div><div class="ci jk ci2">J<br>O<br>K<br>E<br>R</div>';
+      return;
+    }
+    const L = C.label(c.r), S = C.SUIT_CH[c.s];
+    const idx = `<div class="ci">${L}<span>${S}</span></div><div class="ci ci2">${L}<span>${S}</span></div>`;
+    let mid;
+    if (c.r >= 11 && c.r <= 13) mid = `<div class="ccl courtBox">${courtSVG(c.r, c.s, C.isRed(c.s))}</div>`;
+    else {
+      const n = c.r === 14 ? 1 : c.r === 15 ? 2 : c.r;
+      const X = [22, 50, 78];
+      mid = `<div class="ccl pips${n === 1 ? ' ace' : ''}">` + PIPS[n].map(([x, y]) => `<i style="left:${X[x]}%;top:${8 + y * 84}%"${y > .5 ? ' class="dn"' : ''}>${S}</i>`).join('') + '</div>';
+    }
+    el.innerHTML = idx + mid;
+  }
   function cardEl(id) {
     const el = document.createElement('div');
-    if (!id) { el.className = 'card back'; return el; }
+    if (!id) { el.className = 'card back' + (App.skin === 'classic' ? ' classic' : ''); return el; }
     const c = C.card(id);
+    if (App.skin === 'classic') {
+      el.className = 'card' + (C.isRed(c.s) ? ' red' : '') + (c.joker ? ' joker' : '');
+      el.dataset.id = id;
+      classicFace(el, c);
+      return el;
+    }
     el.className = 'card' + (c.joker ? ' joker shine' : '') + (C.isRed(c.s) ? ' red' : '');
     el.dataset.id = id;
     if (c.joker) el.innerHTML = '<div class="cr">JO<br>KER</div><div class="cc"><div><b>★</b>JOKER</div></div>';
@@ -308,6 +365,17 @@
       }
       if (indiv && UD.isIndivRule(d)) { App.ruleDraft.indiv[d.id] = {}; if (val) App.rulePlayers.forEach((p) => (App.ruleDraft.indiv[d.id][p.key] = true)); }
       else App.ruleDraft[d.id] = val;
+      // 併用できないルールは、もう片方をOFFにする
+      const ex = val === true && UD.EXCLUSIVE.find((x) => x.includes(d.id));
+      if (ex) {
+        const other = ex.find((x) => x !== d.id);
+        if (App.ruleDraft[other]) {
+          App.ruleDraft[other] = false;
+          toast(`「${defOf(other).name}」とは併用できないため、OFFにしました`);
+          renderRuleList();
+          return;
+        }
+      }
       if (d.id === 'ruleScope' && val === 'individual') {
         UD.INDIV_IDS.forEach((id) => {
           if (App.ruleDraft.indiv[id] && Object.keys(App.ruleDraft.indiv[id]).length) return;
@@ -702,8 +770,23 @@
   function layoutSeats(s) {
     s = s || App.cur || App.state;
     if (!s) return;
+    const pos = App.seatEls.map((el, i) => seatPos(relOf(s, i), s.n));
+    // 自分の席が他の席（公開された手札や称号を含む）と重なるなら、重ならない位置まで右へずらす
+    const me = App.mySeat;
+    if (App.seatEls[me]) {
+      const size = App.seatEls.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+      const M = 10;
+      const hit = (x, y) => pos.some((q, i) => i !== me && Math.abs(q.x - x) * 2 < size[i].w + size[me].w + M * 2 && Math.abs(q.y - y) * 2 < size[i].h + size[me].h + M * 2);
+      const p0 = pos[me], W = window.innerWidth;
+      if (hit(p0.x, p0.y)) {
+        let best = null;
+        for (let dx = 20; p0.x + dx < W * 0.5; dx += 20) if (!hit(p0.x + dx, p0.y)) { best = { x: p0.x + dx, y: p0.y }; break; }
+        if (!best) for (let dy = 10; dy < 120; dy += 10) if (!hit(p0.x, p0.y + dy)) { best = { x: p0.x, y: p0.y + dy }; break; }
+        if (best) pos[me] = best;
+      }
+    }
     App.seatEls.forEach((el, i) => {
-      const p = seatPos(relOf(s, i), s.n);
+      const p = pos[i];
       el.style.transition = 'left .6s, top .6s';
       el.style.left = p.x + 'px';
       el.style.top = p.y + 'px';
@@ -741,7 +824,7 @@
         if (viewerDone) open = '<div class="openHand">' + C.sortHand(p.hand.slice(), { revolution: s.revolution }, s.rules).map((id) => cardEl(id).outerHTML).join('') + '</div>';
         else {
           const k = Math.min(p.hand.length, 9);
-          for (let j = 0; j < k; j++) fan += `<div class="card back" style="transform:rotate(${(j - (k - 1) / 2) * 11}deg)"></div>`;
+          for (let j = 0; j < k; j++) fan += `<div class="card back${App.skin === 'classic' ? ' classic' : ''}" style="transform:rotate(${(j - (k - 1) / 2) * 11}deg)"></div>`;
           fan = `<div class="fan">${fan}</div>`;
         }
       }
@@ -918,6 +1001,8 @@
     if (mode === 'play') {
       playable = new Set();
       UD.Logic.legalMoves(s, App.mySeat).forEach((m) => m.cards.forEach((id) => playable.add(id)));
+    } else if (mode === 'pend_cards' && s.pending.allow) {
+      playable = new Set(s.pending.allow);
     } else if (mode === 'pend_cards' && s.pending.strict) {
       playable = new Set(UD.Logic.tributeEligible(myHand(s), s.pending.max, UD.Logic.rulesFor(s, App.mySeat)));
     }
@@ -1018,6 +1103,7 @@
     const i = App.sel.indexOf(id);
     if (i >= 0) App.sel.splice(i, 1);
     else {
+      if (mode === 'pend_cards' && s.pending.allow && !s.pending.allow.includes(id)) { toast('選べるのは光っているカードだけです'); return; }
       if (mode === 'pend_cards' && s.pending.strict && !UD.Logic.tributeEligible(myHand(s), s.pending.max, UD.Logic.rulesFor(s, App.mySeat)).includes(id)) { toast('献上できるのは強いカードだけです'); return; }
       const lim = mode === 'pend_cards' ? s.pending.max : 99;
       if (App.sel.length >= lim) App.sel.shift();
@@ -1085,7 +1171,14 @@
       if ($('btnRuleNoChange')) $('btnRuleNoChange').onclick = () => sendAction({ t: 'resolve', v: null });
       return;
     }
-    if (pd.kind === 'choice') {
+    if (pd.kind === 'choice' && pd.num) {
+      // 数値を決める（範囲内なら自由に）
+      const [lo, hi] = pd.num;
+      if (App.numSel == null || App.numSel < lo || App.numSel > hi || App.numKey !== pd.purpose) { App.numSel = Math.round((lo + hi) / 2); App.numKey = pd.purpose; }
+      h += `<div class="numPick"><button class="btn" data-nd="-5">−5</button><button class="btn" data-nd="-1">−1</button><div class="numVal" id="numVal">${App.numSel}</div><button class="btn" data-nd="1">＋1</button><button class="btn" data-nd="5">＋5</button></div>`
+        + `<input type="range" class="numRange" id="numRange" min="${lo}" max="${hi}" value="${App.numSel}"><div class="numRangeLab"><span>${lo}</span><span>${hi}</span></div>`
+        + `<div class="optBtns"><button class="btn gold" id="btnNumOk">${'この数に決定'}</button></div>`;
+    } else if (pd.kind === 'choice') {
       h += '<div class="optBtns">' + pd.options.map((o, i) => `<button class="btn${o.v === 'no' ? '' : ' gold'}" data-i="${i}">${esc(o.label)}</button>`).join('') + '</div>';
     } else if (pd.kind === 'pick') {
       h += '<div class="pickGrid">';
@@ -1102,6 +1195,13 @@
       h += `</div><div class="optBtns"><button class="btn" id="btnOrderReset">やり直す</button><button class="btn gold" id="btnPickOk">決定</button></div>`;
     }
     P.innerHTML = h;
+    if (pd.kind === 'choice' && pd.num) {
+      const [lo, hi] = pd.num;
+      const setN = (v) => { App.numSel = Math.max(lo, Math.min(hi, v)); $('numVal').textContent = App.numSel; $('numRange').value = App.numSel; };
+      P.querySelectorAll('[data-nd]').forEach((b) => (b.onclick = () => { setN(App.numSel + +b.dataset.nd); SFX.play('select'); }));
+      $('numRange').oninput = (e) => setN(+e.target.value);
+      $('btnNumOk').onclick = () => sendAction({ t: 'resolve', v: App.numSel });
+    }
     P.querySelectorAll('.pk').forEach((el) => { const c = cardEl(el.dataset.x); c.dataset.x = el.dataset.x; if (el.classList.contains('sel')) c.classList.add('sel'); el.replaceWith(c); });
     P.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => sendAction({ t: 'resolve', v: pd.options[+b.dataset.i].v })));
     P.querySelectorAll('.pickGrid [data-x]').forEach((el) => (el.onclick = () => {
@@ -1146,7 +1246,7 @@
       }
     } else if (mode === 'pend_cards') {
       const ids = App.sel.slice();
-      const keep = ['trade', 'neroDeposit', 'kpGive', 'simulRet', 'simulTrib'].includes(s.pending.purpose);
+      const keep = ['trade', 'tradeOffer', 'tradeAnswer', 'neroDeposit', 'kpGive', 'simulRet', 'simulTrib'].includes(s.pending.purpose);
       if (ids.length && !keep) {
         const rects = {};
         ids.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"]`); if (el) rects[id] = centerOf(el); });
@@ -1262,14 +1362,14 @@
   function render() {
     const s = App.state;
     if (!s) return;
-    layoutSeats(s);
     renderSeats(s);
     renderField(s);
     renderChips(s);
     renderHand();
+    layoutSeats(s); // 席の大きさ（公開手札など）が決まってから配置する
     renderResult(s);
     renderRogue(s);
-    const mine = (myMode(s) !== 'wait' && myMode(s) !== 'none') || (s.phase === 'rogue' && s.rogue && s.rogue.offers[App.mySeat] && s.rogue.chosen[App.mySeat] === undefined);
+    const mine = (myMode(s) !== 'wait' && myMode(s) !== 'none') || (s.phase === 'rogue' && s.rogue && s.rogue.offers[App.mySeat] && !UD.Logic.rogueDone(s, s.rogue, App.mySeat));
     if (mine && !App.wasMyTurn) SFX.play('turn');
     App.wasMyTurn = mine;
   }
@@ -1279,39 +1379,53 @@
   function renderRogue(s) {
     const P = $('rogueOverlay');
     if (s.phase !== 'rogue' || !s.rogue) { if (P.dataset.mode !== 'reveal') { P.classList.add('hidden'); P.dataset.k = ''; } return; }
-    const me = App.mySeat, rg = s.rogue;
-    const offer = rg.offers[me], chosen = rg.chosen[me];
+    const Lg = UD.Logic, me = App.mySeat, rg = s.rogue;
+    const offer = rg.offers[me], chosen = (rg.chosen[me] || []);
+    const need = Lg.rogueNeed(s, rg, me), doneMe = Lg.rogueDone(s, rg, me);
     const ids = Object.keys(rg.offers);
-    const done = ids.filter((i) => rg.chosen[i] !== undefined).length;
+    const done = ids.filter((i) => Lg.rogueDone(s, rg, +i)).length;
+    const scope = rg.scope || 'choose';
     const key = JSON.stringify([rg.round, offer, chosen]);
     const prog = `（${done}/${ids.length}人が選択済み）`;
     if (P.dataset.k === key && !P.classList.contains('hidden')) { const pe = P.querySelector('.rogueProg'); if (pe) pe.textContent = prog; return; }
     P.dataset.k = key; P.dataset.mode = 'pick';
     P.classList.remove('hidden');
-    const mine = (s.picks && s.picks[me]) || [];
-    let h = `<div class="rogueBox"><div class="rogueTitle">ROUND ${rg.round}　ルール獲得</div><div class="rogueSub">1つ選ぶと、あなたにだけ適用されます（ラウンドごとに積み重なります）<span class="rogueProg">${prog}</span></div>`;
-    if (offer && chosen === undefined) {
-      h += '<div class="rogueCards">' + offer.map((id, i) => { const d = defOf(id); return `<button class="rCard" data-r="${id}" style="animation-delay:${i * 0.12}s"><div class="rCat">${esc(d.cat)}</div><div class="rName">${esc(d.name)}</div><div class="rDesc">${esc(d.desc)}</div></button>`; }).join('') + '</div>';
-    } else h += `<div class="rogueWait">${chosen ? `「${esc(defOf(chosen).name)}」を獲得！<br>` : ''}他のプレイヤーが選んでいます…</div>`;
-    if (mine.length) h += `<div class="rogueMine"><b>獲得済み</b>${mine.map((id) => `<span>${esc(defOf(id).name)}</span>`).join('')}</div>`;
+    const mine = (s.picks && s.picks[me]) || [], allL = s.picksAll || [];
+    const sub = scope === 'self' ? '1つ選ぶと、あなたにだけ適用されます' : scope === 'all' ? '1つ選ぶと、全員に適用されます' : '「自分だけ」か「全員に」を選んで獲得します（不利なルールは全員に押し付けよう）';
+    const cnt = need > 1 ? `<span class="rogueNeed">最下位ボーナス：${Math.min(chosen.length + 1, need)} / ${need} 個目</span>` : '';
+    let h = `<div class="rogueBox"><div class="rogueTitle">ROUND ${rg.round}　ルール獲得</div>${cnt}<div class="rogueSub">${sub}（ラウンドごとに積み重なります）<span class="rogueProg">${prog}</span></div>`;
+    if (offer && !doneMe) {
+      h += '<div class="rogueCards">' + offer.map((id, i) => {
+        const d = defOf(id);
+        const btns = scope === 'choose' ? `<div class="rBtns"><span class="rBtn self" data-r="${id}" data-all="0">自分だけ</span><span class="rBtn all" data-r="${id}" data-all="1">全員に</span></div>` : '';
+        return `<div class="rCard${scope === 'choose' ? ' two' : ''}"${scope === 'choose' ? '' : ` data-r="${id}" data-all="${scope === 'all' ? 1 : 0}"`} style="animation-delay:${i * 0.12}s"><div class="rCat">${esc(d.cat)}</div><div class="rName">${esc(d.name)}</div><div class="rDesc">${esc(d.desc)}</div>${btns}</div>`;
+      }).join('') + '</div>';
+    } else h += `<div class="rogueWait">${chosen.length ? chosen.map((x) => `「${esc(defOf(x.id).name)}」を${x.all ? '全員に適用' : '獲得'}！`).join('<br>') + '<br>' : ''}他のプレイヤーが選んでいます…</div>`;
+    if (chosen.length && !doneMe) h += `<div class="rogueMine"><b>今回</b>${chosen.map((x) => `<span>${esc(defOf(x.id).name)}${x.all ? '（全員）' : ''}</span>`).join('')}</div>`;
+    if (mine.length) h += `<div class="rogueMine"><b>自分だけ</b>${mine.map((id) => `<span>${esc(defOf(id).name)}</span>`).join('')}</div>`;
+    if (allL.length) h += `<div class="rogueMine all"><b>全員に適用中</b>${allL.map((id) => `<span>${esc(defOf(id).name)}</span>`).join('')}</div>`;
     P.innerHTML = h + '</div>';
-    P.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => {
+    P.querySelectorAll('[data-r]').forEach((b) => (b.onclick = (ev) => {
+      ev.stopPropagation();
+      if (P.dataset.sent === key) return;
+      P.dataset.sent = key;
       SFX.play('select');
-      b.classList.add('picked');
-      sendAction({ t: 'rogue', v: b.dataset.r });
+      (b.closest('.rCard') || b).classList.add('picked');
+      sendAction({ t: 'rogue', v: b.dataset.r, all: b.dataset.all === '1' });
     }));
   }
   async function rogueReveal(e, s) {
     const P = $('rogueOverlay');
     P.dataset.mode = 'reveal';
     P.classList.remove('hidden');
-    const rows = Object.entries(e.picks).map(([i, id], k) => {
+    let k = 0;
+    const rows = Object.entries(e.picks).map(([i, l]) => {
       const p = s.players[i];
-      return `<div class="rvRow${+i === App.mySeat ? ' me' : ''}" style="animation-delay:${k * 0.15}s"><span class="rvName">${esc(p.name)}</span><span class="rvRule">${esc(defOf(id).name)}</span><span class="rvCnt">★${(s.picks[i] || []).length}</span></div>`;
+      return [].concat(l).map((x) => `<div class="rvRow${+i === App.mySeat ? ' me' : ''}" style="animation-delay:${k++ * 0.15}s"><span class="rvName">${esc(p.name)}</span><span class="rvRule">${esc(defOf(x.id || x).name)}</span><span class="rvCnt${x.all ? ' all' : ''}">${x.all ? '全員に' : '★' + (s.picks[i] || []).length}</span></div>`).join('');
     }).join('');
     P.innerHTML = `<div class="rogueBox"><div class="rogueTitle">獲得したルール</div>${rows}</div>`;
     SFX.play('fanfare');
-    await wait(2600);
+    await wait(2600 + Math.max(0, k - s.n) * 300);
     P.dataset.mode = ''; P.dataset.k = '';
     P.classList.add('hidden');
   }
@@ -1333,7 +1447,7 @@
     'ギロチン時計': 'guillotine', '一斉交換': 'exchangeOrder', 'ネロ': 'nero', '闇市': 'blackMarket', 'シーフ': 'thief', '王の特権': 'kingPrivilege', '赤い5': 'redFive',
     '死の宣告': 'deathSentence', '9賭け': 'nineBet', '9シャッフル': 'nineShuffle', '銀河鉄道': 'galaxy', 'キング牧師': 'kingPastor', 'A税収': 'aTax', '暴君': 'tyrant',
     'Re:KING': 'reKing', '黒7': 'blackSevenDraw', 'DEATH': 'death', 'ブラッディメアリ': 'bloodyMary', '都落ち': 'miyakoochi', '京落ち': 'kyouochi', 'ダミアン': 'damian',
-    '終焉のカウントダウン': 'countdown' };
+    '終焉のカウントダウン': 'countdown', 'ゲーム無効': 'datsuzeiPenalty', 'ジャンヌダルク': 'jeanne', '7付け': 'sevenAttach', 'ラッキーセブン': 'luckySeven' };
   function explain(key, s) {
     if (key.startsWith('c:')) {
       const c = (s.rules.custom || []).find((x) => (x.name || '自作ルール') === key.slice(2));
@@ -1352,7 +1466,7 @@
     else if (e.type === 'bomber') add(explain('bomber', s));
     else if (e.type === 'fall' || e.type === 'lose') add(explain(e.reason, s) || ((s.rules.custom || []).some((c) => c.name === e.reason) ? explain('c:' + e.reason, s) : null));
     else if (e.type === 'foul') add({ title: '禁止上がり（' + e.reason + '）', desc: `最後の1手に「${e.reason}」を含んだため反則負け（最下位）。` });
-    else if (e.type === 'roguePicked') Object.entries(e.picks).forEach(([i, id]) => { const d = defOf(id); add({ title: `${s.players[i].name}：${d.name}`, desc: d.desc }); });
+    else if (e.type === 'roguePicked') Object.entries(e.picks).forEach(([i, l]) => [].concat(l).forEach((x) => { const d = defOf(x.id || x); add({ title: `${s.players[i].name}：${d.name}${x.all ? '（全員に適用）' : ''}`, desc: d.desc }); }));
     if (!items.length) return;
     App.ruleHist = App.ruleHist || [];
     const who = e.seat != null && e.seat >= 0 ? s.players[e.seat] && s.players[e.seat].name : e.from != null && s.players[e.from] ? s.players[e.from].name : '';
@@ -1372,9 +1486,11 @@
       h += `<div class="hGroup${gi === 0 ? ' latest' : ''}"><div class="hHead">${gi === 0 ? '<b>直近</b>' : ''}ROUND ${g.round}${g.who ? '　' + esc(g.who) : ''}</div>` +
         g.items.map((it) => `<div class="hItem"><div class="hName">${esc(it.title)}</div><div class="hDesc">${esc(it.desc)}</div></div>`).join('') + '</div>';
     });
-    if (s && s.picks && Object.keys(s.picks).length) {
-      h += '<div class="hGroup"><div class="hHead"><b>ローグライクで獲得したルール</b></div>' + s.players.map((p, i) => {
-        const l = s.picks[i] || [];
+    if (s && ((s.picks && Object.keys(s.picks).length) || (s.picksAll && s.picksAll.length))) {
+      h += '<div class="hGroup"><div class="hHead"><b>ローグライクで獲得したルール</b></div>';
+      if (s.picksAll && s.picksAll.length) h += `<div class="hItem"><div class="hName">全員に適用中</div><div class="hDesc">${s.picksAll.map((id) => esc(defOf(id).name)).join('・')}</div></div>`;
+      h += s.players.map((p, i) => {
+        const l = (s.picks && s.picks[i]) || [];
         return `<div class="hItem"><div class="hName">${esc(p.name)}（★${l.length}）</div><div class="hDesc">${l.map((id) => esc(defOf(id).name)).join('・') || 'なし'}</div></div>`;
       }).join('') + '</div>';
     }
@@ -1673,6 +1789,18 @@
   // ----- HUD -----
   $('btnLog').onclick = () => $('logBox').classList.toggle('hidden');
   $('btnRuleView').onclick = () => (App.state ? openRules(App.state.rules, 'view', statePlayers(App.state)) : openRules(App.rules, 'view', lobbyPlayers()));
+  function setSkin(v) {
+    App.skin = v;
+    try { localStorage.setItem('ud_skin', v); } catch (e) {}
+    document.body.classList.toggle('skinClassic', v === 'classic');
+    if ($('selSkin')) $('selSkin').value = v;
+    if (App.state && $('scrGame').classList.contains('active')) { $('hand').innerHTML = ''; $('field').innerHTML = ''; $('field').dataset.k = ''; App.seatEls.forEach((el) => el.querySelectorAll('.fan,.openHand').forEach((x) => (x.innerHTML = ''))); render(); }
+    document.querySelectorAll('#bgCards .card').forEach((el) => { const id = el.dataset.id; const n = cardEl(id); n.className += ' bgCard'; n.style.cssText = el.style.cssText; el.replaceWith(n); });
+  }
+  if ($('selSkin')) $('selSkin').onchange = (e) => setSkin(e.target.value);
+  if ($('btnSkin')) $('btnSkin').onclick = () => { setSkin(App.skin === 'classic' ? 'simple' : 'classic'); toast(App.skin === 'classic' ? 'トランプ：クラシック' : 'トランプ：シンプル'); };
+  document.body.classList.toggle('skinClassic', App.skin === 'classic');
+  if ($('selSkin')) $('selSkin').value = App.skin;
   $('btnMute').textContent = SFX.muted ? '🔇' : '🔊';
   $('btnMute').onclick = () => { $('btnMute').textContent = SFX.toggle() ? '🔇' : '🔊'; };
   async function quitGame() {
@@ -1734,7 +1862,10 @@
     const t = String(code || '').trim();
     let diff;
     if (t.startsWith(RULE_PREFIX)) diff = await decodeCode(RULE_PREFIX, t);
-    else return UD.normalizeRules(Object.assign(UD.Code.decodeRules(t), { indiv: base.indiv, custom: base.custom }));
+    else {
+      const keep = {}; UD.Code.NOCODE.forEach((id) => (keep[id] = base[id]));
+      return UD.normalizeRules(Object.assign(UD.defaultRules(), keep, UD.Code.decodeRules(t), { indiv: base.indiv, custom: base.custom }));
+    }
     if (!diff || typeof diff !== 'object' || Array.isArray(diff)) throw new Error('コードが読み取れません');
     return UD.normalizeRules(Object.assign(UD.defaultRules(), diff, { indiv: base.indiv, custom: base.custom }));
   }

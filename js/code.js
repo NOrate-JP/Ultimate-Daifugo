@@ -24,43 +24,126 @@
   const radixOf = (d) => (d.type === 'bool' ? 2 : d.options.length);
 
   // ===== 通常ルール =====
-  function encodeRules(r) {
-    const defs = UD.RULE_DEFS, def = UD.defaultRules();
-    const changed = defs.map((d, i) => ({ d, i })).filter(({ d }) => r[d.id] !== def[d.id]);
-    // 変更だけ形式：[種別0, 件数, (項目番号, 値)...]
-    const dg = [[0, 2], [changed.length, defs.length + 1]];
-    changed.forEach(({ d, i }) => {
-      dg.push([i, defs.length]);
-      if (d.type === 'select') {
-        const others = d.options.filter((o) => o[0] !== def[d.id]);
-        dg.push([Math.max(0, others.findIndex((o) => o[0] === r[d.id])), others.length]);
-      }
+  // 世代ごとに項目の並びと選択肢の数を固定して、古いコードも読めるようにする
+  //  g1：最初の版（全項目）／g2：ローグライク設定を追加し、CPUの速さ・秒読み・持ち時間を外した版／g3：今の版
+  //  変更だけ形式：最上位の目印で区別（g1=なし、g2=23、g3=29,17の2桁）
+  //  全項目形式（31文字）：g1の最大値 → g2の最大値 → g3 の順に数の範囲で区別
+  const NOCODE = ['cpuSpeed', 'turnTime', 'timeBank'];
+  const G2_NEW = ['rogueScope', 'rogueLoser'];
+  const G3_NEW = ['datsuzeiPenalty', 'daikakumeiA', 'fiveSkipCount', 'elevenFirstOnly'];
+  const OLD_OPTS = { seatChange: 3 }; // g1・g2 での選択肢の数（選択肢は末尾に追加しているので番号はそのまま）
+  const GENS = {
+    g1: { defs: () => UD.RULE_DEFS.filter((d) => !G2_NEW.includes(d.id) && !G3_NEW.includes(d.id)), old: true, mark: 0n },
+    g2: { defs: () => UD.RULE_DEFS.filter((d) => !NOCODE.includes(d.id) && !G3_NEW.includes(d.id)), old: true, mark: 23n },
+    g3: { defs: () => UD.RULE_DEFS.filter((d) => !NOCODE.includes(d.id)), old: false, mark: 641n }, // 29 + 36×17（2桁の目印）
+  };
+  const optsOf = (d, g) => (d.type === 'bool' ? null : g.old && OLD_OPTS[d.id] ? d.options.slice(0, OLD_OPTS[d.id]) : d.options);
+  const radixG = (d, g) => (d.type === 'bool' ? 2 : optsOf(d, g).length);
+  const maxOf = (g) => g.defs().reduce((a, d) => a * BigInt(radixG(d, g)), 2n);
+  // g3：意味が親の設定に従属する項目はまとめて1つの値にする（親がOFFなら子は初期値）
+  const FOLD = [['fiveSkip', 'fiveSkipCount'], ['elevenBack', 'elevenFirstOnly'], ['datsuzei', 'datsuzeiPenalty'], ['rogue', 'rogueScope', 'rogueLoser'],
+    ['scoring', 'targetScore'], ['exchange', 'exchangeOrder', 'jokerExempt']];
+  const vals = (d) => (d.type === 'bool' ? [false, true] : d.options.map((o) => o[0]));
+  function units() {
+    const defs = GENS.g3.defs(), dm = {}, def = UD.defaultRules();
+    defs.forEach((d) => (dm[d.id] = d));
+    const folded = new Set(FOLD.flat());
+    const U = [];
+    defs.forEach((d) => {
+      const f = FOLD.find((x) => x[0] === d.id);
+      if (f) {
+        const subs = f.slice(1).map((id) => dm[id]);
+        const combos = [];
+        vals(d).forEach((v) => {
+          if (!UD.isRuleOn(d, v)) { combos.push([v].concat(subs.map((x) => def[x.id]))); return; }
+          let acc = [[v]];
+          subs.forEach((x) => { const nx = []; acc.forEach((c) => vals(x).forEach((w) => nx.push(c.concat([w])))); acc = nx; });
+          combos.push(...acc);
+        });
+        U.push({ ids: f, combos });
+      } else if (!folded.has(d.id)) U.push({ ids: [d.id], combos: vals(d).map((v) => [v]) });
     });
+    return U;
+  }
+  const comboIdx = (u, r) => {
+    const d0 = UD.RULE_DEFS.find((d) => d.id === u.ids[0]);
+    const want = u.ids.map((id, i) => (i > 0 && !UD.isRuleOn(d0, r[u.ids[0]]) ? UD.defaultRules()[id] : r[id]));
+    return Math.max(0, u.combos.findIndex((c) => c.every((v, i) => v === want[i])));
+  };
+  const maxG3 = () => units().reduce((a, u) => a * BigInt(u.combos.length), 2n);
+  function encodeRules(r) {
+    const g = GENS.g3, U = units(), def = UD.defaultRules();
+    const changed = U.map((u, i) => ({ u, i, v: comboIdx(u, r), d0: comboIdx(u, def) })).filter((x) => x.v !== x.d0);
+    // 変更だけ形式：[種別0, 件数, (項目番号, 値)..., 目印]
+    const dg = [[0, 2], [changed.length, U.length + 1]];
+    changed.forEach(({ u, i, v, d0 }) => {
+      dg.push([i, U.length]);
+      dg.push([v > d0 ? v - 1 : v, u.combos.length - 1]);
+    });
+    dg.push([29, 36], [17, 36]);
     const diff = toStr(pack(dg));
     if (diff.length < FIXED_LEN) return diff;
     // 全項目形式（固定31文字）
-    const all = [[0, 2]].concat(defs.map((d) => [defIndex(d, r[d.id]), radixOf(d)]));
-    return toStr(pack(all)).padStart(FIXED_LEN, '0');
+    const all = [[0, 2]].concat(U.map((u) => [comboIdx(u, r), u.combos.length]));
+    return toStr(pack(all) + maxOf(GENS.g1) + maxOf(GENS.g2)).padStart(FIXED_LEN, '0');
+  }
+  function readG3(n, full) {
+    const U = units(), rd = new Reader(n), out = UD.defaultRules(), def = UD.defaultRules();
+    if (rd.take(2) !== 0) throw new Error('それは自作ルールコードです');
+    const put = (u, ci) => { const c = u.combos[ci]; if (!c) throw new Error('コードが正しくありません'); u.ids.forEach((id, i) => (out[id] = c[i])); };
+    if (full) U.forEach((u) => put(u, rd.take(u.combos.length)));
+    else {
+      const k = rd.take(U.length + 1);
+      for (let j = 0; j < k; j++) {
+        const u = U[rd.take(U.length)];
+        if (!u) throw new Error('コードが正しくありません');
+        const d0 = comboIdx(u, def), x = rd.take(u.combos.length - 1);
+        put(u, x >= d0 ? x + 1 : x);
+      }
+    }
+    if (rd.n !== (full ? 0n : GENS.g3.mark)) throw new Error('コードが正しくありません');
+    return out;
+  }
+  function readDiff(n, g) {
+    const defs = g.defs(), rd = new Reader(n), out = UD.defaultRules();
+    if (rd.take(2) !== 0) throw new Error('それは自作ルールコードです');
+    const k = rd.take(defs.length + 1);
+    for (let j = 0; j < k; j++) {
+      const d = defs[rd.take(defs.length)];
+      if (d.type === 'bool') out[d.id] = !out[d.id];
+      else { const others = optsOf(d, g).filter((o) => o[0] !== out[d.id]); out[d.id] = others[rd.take(others.length)][0]; }
+    }
+    if (rd.n !== g.mark) throw new Error('コードが正しくありません');
+    return out;
+  }
+  function readAll(n, g) {
+    const rd = new Reader(n), out = UD.defaultRules();
+    if (rd.take(2) !== 0) throw new Error('それは自作ルールコードです');
+    g.defs().forEach((d) => { const v = rd.take(radixG(d, g)); out[d.id] = d.type === 'bool' ? v === 1 : optsOf(d, g)[v][0]; });
+    if (rd.n !== 0n) throw new Error('コードが正しくありません');
+    return out;
   }
   function decodeRules(code) {
     code = clean(code);
     if (!code) throw new Error('コードが空です');
-    const rd = new Reader(toNum(code));
-    if (rd.take(2) !== 0) throw new Error('それは自作ルールコードです');
-    const defs = UD.RULE_DEFS, out = UD.defaultRules();
+    const n = toNum(code);
+    if (n % 2n === 1n) throw new Error('それは自作ルールコードです');
+    let out;
     if (code.length === FIXED_LEN) {
-      defs.forEach((d) => { const v = rd.take(radixOf(d)); out[d.id] = d.type === 'bool' ? v === 1 : d.options[v][0]; });
+      const m1 = maxOf(GENS.g1), m2 = maxOf(GENS.g2);
+      if (n < m1) out = readAll(n, GENS.g1);
+      else if (n < m1 + m2) out = readAll(n - m1, GENS.g2);
+      else out = readG3(n - m1 - m2, true);
     } else {
-      const k = rd.take(defs.length + 1);
-      for (let j = 0; j < k; j++) {
-        const d = defs[rd.take(defs.length)];
-        if (d.type === 'bool') out[d.id] = !out[d.id];
-        else { const others = d.options.filter((o) => o[0] !== out[d.id]); out[d.id] = others[rd.take(others.length)][0]; }
-      }
+      let err;
+      try { out = readG3(n, false); } catch (e) { err = e; }
+      if (!out) for (const g of [GENS.g2, GENS.g1]) { try { out = readDiff(n, g); break; } catch (e) { err = e; } }
+      if (!out) throw err;
     }
-    if (rd.n !== 0n) throw new Error('コードが正しくありません');
+    NOCODE.forEach((id) => delete out[id]); // 遊ぶ環境の設定は今の設定のまま
     return out;
   }
+  const CAP = () => ({ g3bits: Math.log2(Number(maxG3())), freeBits: Math.log2(Number(36n ** 31n - maxOf(GENS.g1) - maxOf(GENS.g2))) });
 
   // ===== 自作ルール =====
   const mask = (list, all) => all.reduce((a, x, i) => a + (list.includes(x) ? 1 << i : 0), 0);
@@ -137,5 +220,5 @@
     if (rd.n !== tail) throw new Error('コードが正しくありません');
     return UD.normalizeCustom(out);
   }
-  UD.Code = { encodeRules, decodeRules, encodeCustom, decodeCustom };
+  UD.Code = { encodeRules, decodeRules, encodeCustom, decodeCustom, NOCODE, CAP };
 })();

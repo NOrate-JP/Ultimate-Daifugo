@@ -91,10 +91,7 @@
     let rank;
     if (!nat.length) rank = 16;
     else if (nat.every((c) => c.r === nat[0].r)) rank = nat[0].r;
-    else if (R && R.jeanne && nat.every((c) => c.r === 12 || c.r === 13)) {
-      const q = nat.filter((c) => c.r === 12).length, k = nat.length - q;
-      if (q >= 1 && k <= q) rank = 12; else return null;
-    } else return null;
+    else return null;
     return { type: 'group', n: ids.length, rank, high: rank, cards: ids.slice(), suits: nat.map((c) => c.s),
       jokers: ids.length - nat.length, allJoker: !nat.length, posRanks: Array(ids.length).fill(rank) };
   };
@@ -180,7 +177,6 @@
     const useJ = R.jokerRole !== 'strong' ? jok : [];
     Object.keys(byRank).forEach((r) => {
       let arr = byRank[r];
-      if (R.jeanne && +r === 12 && byRank[13]) arr = arr.concat(byRank[13]);
       for (let size = 1; size <= arr.length + useJ.length; size++) {
         for (let nc = Math.max(1, size - useJ.length); nc <= Math.min(size, arr.length); nc++) {
           combos(arr, nc).forEach((cb) => add(C.makeGroup(cb.concat(useJ.slice(0, size - nc)), R)));
@@ -275,12 +271,11 @@
     if (R.jokerRole === 'strong' && m.jokers && !m.allJoker) return null;
     const F = s.field;
     if (!F) return 'lead';
-    if (C.isTaepodong(m, R)) return 'taepodong';
     const L = s.lock || {};
     if (L.guerrilla) return m.type === 'group' && !m.allJoker && m.rank === L.guerrilla && m.n > F.n ? 'guerrilla' : null;
     if (R.spade3 && F.type === 'group' && F.n === 1 && F.allJoker && m.type === 'group' && m.n === 1 && m.cards[0] === 'S3') return 'spade3';
     if (R.jokerReturn && F.allJoker && F.n === 1 && m.allJoker && m.n === 1) return 'jokerReturn';
-    if (C.specialCut(m, R) && F.type === 'group' && F.n === m.n) return 'special';
+    if (C.specialCut(m, R) === 'sandstorm' && F.type === 'group' && F.n === m.n) return 'special'; // 砂嵐は3枚出しの場で最強
     const flip = C.flip(s);
     const single = (x) => x.type === 'group' && x.n === 1 && !x.allJoker;
     if (R.assassin && single(m) && single(F) && ((!flip && m.rank === 3 && F.rank === 15) || (flip && m.rank === 15 && F.rank === 3))) return 'assassin';

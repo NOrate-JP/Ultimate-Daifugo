@@ -22,14 +22,16 @@
     <div class="panel titlePanel">
       <label class="lbl">プレイヤー名</label>
       <input id="inName" maxlength="10" placeholder="なまえ">
-      <button id="btnSolo" class="btn gold big">CPUと対戦</button>
+      <div class="skinRow"><label class="lbl" for="selSkin">トランプ</label><select id="selSkin"><option value="simple">シンプル</option><option value="classic">クラシック</option></select></div>
       <div class="sep"><span>オンライン</span></div>
-      <button id="btnCreate" class="btn big">ルームを作る</button>
+      <button id="btnCreate" class="btn gold big">ルームを作る</button>
       <div class="joinRow">
         <input id="inCode" maxlength="5" inputmode="numeric" placeholder="ルーム番号">
         <button id="btnJoin" class="btn">参加</button>
       </div>
       <div id="netStatus" class="netStatus"></div>
+      <div class="sep"><span>オフライン</span></div>
+      <button id="btnSolo" class="btn big">CPUと対戦</button>
     </div>
   </div>
 </section>
@@ -100,6 +102,7 @@
       <button class="iconBtn helpBtn" id="btnHelp" title="直近のローカルルール">？</button>
       <button class="iconBtn" id="btnLog" title="ログ">📜</button>
       <button class="iconBtn" id="btnRuleView" title="ルール">📖</button>
+      <button class="iconBtn" id="btnSkin" title="トランプの見た目（シンプル／クラシック）">🂡</button>
       <button class="iconBtn" id="btnMute" title="音">🔊</button>
       <button class="iconBtn" id="btnQuit" title="退出">⏏</button>
     </div>
