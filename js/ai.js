@@ -57,9 +57,9 @@
       if (id === 'S3') unseenS3 = true;
     });
     const opps = s.players.map((p, i) => ({ p, i })).filter((o) => o.i !== seat && !o.p.done);
-    const oppMin = opps.length ? Math.min(...opps.map((o) => o.p.hand.length)) : 99;
+    const oppMin = opps.length ? Math.min(...opps.map((o) => L.left(o.p))) : 99;
     const owner = s.fieldOwner;
-    const ownerLow = !!(s.field && owner >= 0 && owner !== seat && !s.players[owner].done && s.players[owner].hand.length <= 2);
+    const ownerLow = !!(s.field && owner >= 0 && owner !== seat && !s.players[owner].done && L.left(s.players[owner]) <= 2);
     const st = { revolution: !!s.revolution, religion: s.religion, absRank: s.absRank, arthur: s.arthur };
     return { R, st, unseen, unseenSet, unseenJ, unseenS3, oppMin, ownerLow, diff };
   }
@@ -159,7 +159,7 @@
       if (fx.abs) ctx.st.absRank = fx.abs;
       let v;
       if (fx.win || fx.cwin) v = 1000;
-      else if (!after.length) v = C.forbiddenReason(m, { revolution: ctx.st.revolution }, R) ? -900 : 1000;
+      else if (!after.length && !L.hidden(s.players[seat])) v = C.forbiddenReason(m, { revolution: ctx.st.revolution }, R) ? -900 : 1000;
       else {
         let rem = after;
         const k = (fx.give || 0) + (fx.discard || 0) + (fx.attach || 0) + (fx.nineReturn || 0);
@@ -220,7 +220,7 @@
     }
     const hand = s.players[seat].hand;
     const ctx = makeCtx(s, seat, diff === 'weak' ? 'normal' : diff);
-    const fewest = (opts) => opts.filter((o) => typeof o.v === 'number').sort((a, b) => s.players[a.v].hand.length - s.players[b.v].hand.length)[0];
+    const fewest = (opts) => opts.filter((o) => typeof o.v === 'number').sort((a, b) => L.left(s.players[a.v]) - L.left(s.players[b.v]))[0];
     switch (st.kind) {
       case 'cards': {
         if (st.purpose === 'tradeOffer') {
@@ -248,7 +248,7 @@
         if (st.purpose === 'guillotineSet' || st.purpose === 'countdownSet') return o[Math.floor(Math.random() * o.length)].v;
         if (st.purpose === 'privilege') {
           const f = fewest(o);
-          return f && s.players[f.v].hand.length < hand.length ? f.v : 'no';
+          return f && L.left(s.players[f.v]) < L.left(s.players[seat]) ? f.v : 'no';
         }
         if (st.purpose === 'thief') return o[Math.floor(Math.random() * o.length)].v;
         if (st.purpose === 'customTarget') {
@@ -256,8 +256,8 @@
           const good = c && (c.effect === 'win' || (c.effect === 'points' && c.n > 0) || c.effect === 'discardChoose');
           if (good && o.some((x) => x.v === seat)) return seat;
           const opp = o.filter((x) => x.v !== seat);
-          if (c && c.effect === 'swap') { const f = opp.sort((a, b) => s.players[a.v].hand.length - s.players[b.v].hand.length)[0]; return f ? f.v : o[0].v; }
-          const f = opp.sort((a, b) => s.players[a.v].hand.length - s.players[b.v].hand.length)[0];
+          if (c && c.effect === 'swap') { const f = opp.sort((a, b) => L.left(s.players[a.v]) - L.left(s.players[b.v]))[0]; return f ? f.v : o[0].v; }
+          const f = opp.sort((a, b) => L.left(s.players[a.v]) - L.left(s.players[b.v]))[0];
           return f ? f.v : o[0].v;
         }
         const f = fewest(o);

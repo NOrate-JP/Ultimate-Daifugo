@@ -680,3 +680,31 @@ table.hist tr.me td { background: rgba(126, 227, 255, .1); }
 .skinRow .lbl { margin: 0; }
 .skinRow select { flex: 1; }
 .seat .fan .card.back.classic::after { display: block; inset: 8%; }
+
+/* ===== 2人戦の場札 ===== */
+#myTable { display: flex; justify-content: center; gap: clamp(8px, 1.6vw, 22px); margin: 0 auto 4px; --tw: clamp(40px, 4.6vw, 64px); pointer-events: auto; }
+#myTable .tcol { position: relative; width: var(--tw); height: calc(var(--tw) * 1.42 + var(--backs, 0) * 5px); }
+#myTable .tcol.empty { border: 2px dashed rgba(255, 255, 255, .18); border-radius: calc(var(--tw) * .1); height: calc(var(--tw) * 1.42); }
+#myTable .card { --cw: var(--tw); position: absolute; left: 0; top: calc(var(--j, 0) * 5px); }
+#myTable .card.tback { box-shadow: 0 2px 4px rgba(0, 0, 0, .45); }
+#myTable .card.tback::after { display: none; }
+#myTable .card.tfront { cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 6px 12px rgba(0, 0, 0, .45); transition: transform .15s, filter .2s; z-index: 5; }
+#myTable .card.tfront:hover { transform: translateY(-8px) scale(1.06); }
+#myTable .card.tfront.sel { transform: translateY(-16px); box-shadow: 0 0 0 3px var(--gold), 0 0 16px rgba(245, 201, 106, .85); }
+#myTable .card.tfront.dim { filter: brightness(.5) saturate(.6); }
+#myTable .card.flipIn { animation: tFlip .45s ease-out both; }
+@keyframes tFlip { 0% { transform: rotateY(90deg) scale(1.05); } 100% { transform: none; } }
+#myTable .tcnt { position: absolute; right: -6px; bottom: -6px; font-size: 11px; font-weight: 900; color: #fff; background: rgba(0, 0, 0, .55); border-radius: 8px; padding: 0 5px; z-index: 6; }
+#myTable .tcnt:empty { display: none; }
+.oppTable { display: flex; gap: 4px; justify-content: center; margin-top: 4px; }
+.oppTable .otc { position: relative; width: 26px; height: 37px; }
+.oppTable .otc .card { --cw: 26px; position: absolute; left: 0; top: 0; border-width: 1.5px; box-shadow: 0 2px 3px rgba(0, 0, 0, .5); }
+.oppTable .otc .card.ob { top: 3px; }
+.oppTable .otc .card::after { display: none; }
+.oppTable .otc .card .cr2, .oppTable .otc .card .ci2, .oppTable .otc .card .ccl, .oppTable .otc .card .cc { display: none; }
+.oppTable .otc .card .cr, .oppTable .otc .card .ci { font-size: 9px; width: auto; }
+.oppTable .otc .card .cr small, .oppTable .otc .card .ci span { font-size: 9px; }
+.oppTable .otc .card.shine::before { display: none; }
+.oppTable .otc span { position: absolute; right: -4px; bottom: -6px; font-size: 9px; font-weight: 900; background: rgba(0, 0, 0, .6); color: #fff; border-radius: 6px; padding: 0 3px; z-index: 3; }
+.card.back.classic.ob::after { display: block; }
+@media (max-width: 700px) { #myTable { --tw: 38px; gap: 8px; } .oppTable .otc { width: 20px; height: 28px; } .oppTable .otc .card { --cw: 20px; } }

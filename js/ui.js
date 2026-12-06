@@ -683,7 +683,7 @@
 
   function sendAction(a) {
     SFX.unlock();
-    if ((App.pumping || App.queue.length) && a.t !== 'rogue') return;
+    if ((App.pumping || App.queue.length) && a.t !== 'rogue') { if (App.opt) { App.opt = null; renderHand(); } return; } // 送れなかったら手札に戻す
     if (App.host) {
       if (!App.host.handle(App.mySeat, a)) { toast('その操作はできません'); App.opt = null; }
     } else Net.pushAction(a);
@@ -696,12 +696,12 @@
     const me = s.players[App.mySeat];
     if (!me) return;
     if (evs.some((e) => e.type === 'round')) return; // 配り直しは配るアニメーションで表示
-    const dom = [...document.querySelectorAll('#hand .card')].map((el) => el.dataset.id);
+    const dom = [...document.querySelectorAll('#hand .card, #myTable .card.tfront')].map((el) => el.dataset.id);
     const gone = dom.filter((id) => !me.hand.includes(id));
     const added = me.hand.filter((id) => !dom.includes(id));
     if (gone.length) {
       App.leaveRects = App.leaveRects || {};
-      gone.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"]`); if (el) App.leaveRects[id] = centerOf(el); });
+      gone.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"], #myTable .card[data-id="${id}"]`); if (el) App.leaveRects[id] = centerOf(el); });
     }
     if (gone.length || added.length) renderHand(s);
     if (App.seatEls.length) renderSeats(s, { countsOnly: true });
@@ -820,10 +820,19 @@
       // 上がった人は他の人の手札を見られる
       const viewerDone = s.phase === 'play' && s.players[App.mySeat] && s.players[App.mySeat].done;
       let fan = '', open = '';
+      const tf = UD.Logic.fronts(p), hid = UD.Logic.hidden(p);
+      let tab = '';
+      if (p.table && !p.done && i !== App.mySeat) {
+        tab = '<div class="oppTable">' + p.table.map((col, k) => {
+          const id = p.fronts[k] && p.hand.includes(p.fronts[k]) ? p.fronts[k] : null;
+          return `<div class="otc">${col.length ? `<div class="card back${App.skin === 'classic' ? ' classic' : ''} ob"></div>` : ''}${id ? cardEl(id).outerHTML : ''}${col.length ? `<span>${col.length}</span>` : ''}</div>`;
+        }).join('') + '</div>';
+      }
+      const handN = p.hand.length - tf.length;
       if (i !== App.mySeat && !p.done) {
         if (viewerDone) open = '<div class="openHand">' + C.sortHand(p.hand.slice(), { revolution: s.revolution }, s.rules).map((id) => cardEl(id).outerHTML).join('') + '</div>';
         else {
-          const k = Math.min(p.hand.length, 9);
+          const k = Math.min(handN, 9);
           for (let j = 0; j < k; j++) fan += `<div class="card back${App.skin === 'classic' ? ' classic' : ''}" style="transform:rotate(${(j - (k - 1) / 2) * 11}deg)"></div>`;
           fan = `<div class="fan">${fan}</div>`;
         }
@@ -832,7 +841,7 @@
       const hu = hue(p.name);
       const html = `<div class="plate">${fan}${p.title ? `<div class="title${lowTitle ? ' low' : ''}">${esc(p.title)}</div>` : ''}<div class="nameTag">${esc(p.name)}${p.offline && !p.cpu ? '(切断)' : ''}</div>` +
         `<div class="ava" style="background:linear-gradient(160deg,hsl(${hu},65%,62%),hsl(${hu},60%,32%))">${esc((p.name || '?').slice(0, 1))}${p.cpu ? '<span class="bot">🤖</span>' : ''}<div class="timer"></div></div>` +
-        `<div class="cnt2">${p.hand.length}枚${s.rules.scoring ? `<small>${sgn(p.score)}点</small>` : ''}${bank}${s.picks && s.picks[i] && s.picks[i].length ? `<small class="pk">★${s.picks[i].length}</small>` : ''}</div></div>${status}${open}`;
+        `<div class="cnt2">${p.table ? `手札${handN}<small>場${tf.length + hid}</small>` : `${p.hand.length}枚`}${s.rules.scoring ? `<small>${sgn(p.score)}点</small>` : ''}${bank}${s.picks && s.picks[i] && s.picks[i].length ? `<small class="pk">★${s.picks[i].length}</small>` : ''}</div></div>${tab}${status}${open}`;
       const pw = el.querySelector('.pw');
       if (pw.dataset.h !== html) { pw.innerHTML = html; pw.dataset.h = html; }
     });
@@ -994,8 +1003,10 @@
     box.querySelectorAll('.card').forEach((el) => { const r = el.getBoundingClientRect(); oldPos[el.dataset.id] = { x: r.left, y: r.top }; });
     if (App.opt && Date.now() - App.opt.t > 5000) App.opt = null;
     const hidden = (App.opt ? App.opt.ids : []).concat(opts.exclude || []);
-    const ids = myHand(s).filter((id) => !hidden.includes(id));
-    App.sel = App.sel.filter((id) => ids.includes(id));
+    const meP = s.players[App.mySeat];
+    const fronts = UD.Logic.fronts(meP); // 表向きの場札は手札の列には並べず、場札の列に出す
+    const ids = myHand(s).filter((id) => !hidden.includes(id) && !fronts.includes(id));
+    App.sel = App.sel.filter((id) => ids.includes(id) || fronts.includes(id));
     const mode = sOver ? 'wait' : myMode(s);
     let playable = null;
     if (mode === 'play') {
@@ -1039,7 +1050,42 @@
       if (Math.abs(dx) > 1 || Math.abs(dy) > 1) el.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: 280, easing: 'cubic-bezier(.3,.8,.3,1)' });
     });
     App.prevHand = new Set(ids);
+    renderMyTable(s, meP, hidden, playable, opts);
     if (!sOver) renderActions();
+  }
+  // ----- 2人戦の場札（自分） -----
+  function renderMyTable(s, p, hidden, playable, opts) {
+    const box = $('myTable');
+    const on = !!(p && p.table && !(opts && opts.deal && false));
+    box.classList.toggle('hidden', !on);
+    if (!on) { box.innerHTML = ''; App.prevFront = null; return; }
+    const prevF = App.prevFront || [];
+    box.innerHTML = '';
+    p.table.forEach((col, k) => {
+      const c = document.createElement('div');
+      c.className = 'tcol';
+      c.style.setProperty('--backs', col.length);
+      for (let j = 0; j < col.length; j++) { const b = cardEl(null); b.classList.add('tback'); b.style.setProperty('--j', j); c.appendChild(b); }
+      const id = p.fronts[k];
+      if (id && p.hand.includes(id) && !hidden.includes(id)) {
+        const el = cardEl(id);
+        el.classList.add('tfront');
+        el.style.setProperty('--j', col.length);
+        if (App.sel.includes(id)) el.classList.add('sel');
+        if (playable && !playable.has(id)) el.classList.add('dim');
+        if (prevF.length && !prevF.includes(id)) el.classList.add('flipIn');
+        el.onclick = () => { toggleSel(id); if (matchMedia('(hover: none)').matches) showTip(el, id, s, 1600); };
+        el.onmouseenter = () => showTip(el, id, s);
+        el.onmouseleave = hideTip;
+        c.appendChild(el);
+      } else if (!col.length) c.classList.add('empty');
+      const lab = document.createElement('div');
+      lab.className = 'tcnt';
+      lab.textContent = col.length ? `+${col.length}` : '';
+      c.appendChild(lab);
+      box.appendChild(c);
+    });
+    App.prevFront = p.fronts.slice();
   }
   // ----- カードに関係するルール（適用中のものだけ） -----
   const RANK_RULES = {
@@ -1110,7 +1156,7 @@
       App.sel.push(id);
     }
     SFX.play('select');
-    document.querySelectorAll('#hand .card').forEach((el) => el.classList.toggle('sel', App.sel.includes(el.dataset.id)));
+    document.querySelectorAll('#hand .card, #myTable .card.tfront').forEach((el) => el.classList.toggle('sel', App.sel.includes(el.dataset.id)));
     renderActions();
   }
   function renderActions() {
@@ -1240,7 +1286,7 @@
         // 押した瞬間に手札から外す（通信を待たない）
         const ids = App.sel.slice();
         const rects = {};
-        ids.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"]`); if (el) rects[id] = centerOf(el); });
+        ids.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"], #myTable .card[data-id="${id}"]`); if (el) rects[id] = centerOf(el); });
         App.opt = { ids, rects, t: Date.now() };
         sendAction({ t: 'play', cards: ids, type: m.type, rank: m.rank });
       }
@@ -1249,7 +1295,7 @@
       const keep = ['trade', 'tradeOffer', 'tradeAnswer', 'neroDeposit', 'kpGive', 'simulRet', 'simulTrib'].includes(s.pending.purpose);
       if (ids.length && !keep) {
         const rects = {};
-        ids.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"]`); if (el) rects[id] = centerOf(el); });
+        ids.forEach((id) => { const el = document.querySelector(`#hand .card[data-id="${id}"], #myTable .card[data-id="${id}"]`); if (el) rects[id] = centerOf(el); });
         App.opt = { ids, rects, t: Date.now() };
         App.leaveRects = Object.assign(App.leaveRects || {}, rects);
       }

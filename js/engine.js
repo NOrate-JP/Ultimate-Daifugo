@@ -125,6 +125,11 @@
     if (s.yoyuuSeat === seat) return true;
     return !!s.rules.leaderPass && !s.mustPlay;
   };
+  // 2人戦の場札ルール
+  L.tableau = (s) => s.n === 2 && !!s.rules.tableau2p;
+  L.hidden = (p) => (p && p.table ? p.table.reduce((a, c) => a + c.length, 0) : 0); // 裏向きの場札の枚数
+  L.fronts = (p) => (p && p.fronts ? p.fronts.filter((id) => id && p.hand.includes(id)) : []); // 表向きの場札（手札と同じに出せる）
+  L.left = (p) => p.hand.length + L.hidden(p); // 残りの総枚数
   L.sum = (ids) => ids.reduce((a, id) => a + C.faceNum(id), 0);
   // どかん：場の全カードの合計と手札の合計が同じ人（今の手番に近い順）
   L.dokanWinners = function (s, from) {
@@ -305,7 +310,24 @@
     active() { return this.s.players.map((p, i) => (p.done ? -1 : i)).filter((i) => i >= 0); }
     nextActive(seat, d) { return L.nextActive(this.s, seat, d); }
     hand(i) { return this.s.players[i].hand; }
-    take(i, ids) { const p = this.s.players[i]; p.hand = p.hand.filter((id) => !ids.includes(id)); }
+    take(i, ids) { const p = this.s.players[i]; p.hand = p.hand.filter((id) => !ids.includes(id)); this.syncTable(i); }
+    // 場札：表のカードが手札から無くなったら、その列の次のカードを表にする
+    syncTable(i) {
+      const p = this.s.players[i];
+      if (!p.table || !p.fronts) return;
+      p.fronts.forEach((id, k) => {
+        if (id && p.hand.includes(id)) return;
+        p.fronts[k] = null;
+        if (id == null && !p.table[k].length) return;
+        if (p.table[k].length && !p.done) {
+          const nx = p.table[k].pop();
+          p.hand.push(nx);
+          p.fronts[k] = nx;
+          this.ev('flip', { seat: i, col: k, id: nx });
+        }
+      });
+    }
+    syncTables() { this.s.players.forEach((p, i) => this.syncTable(i)); }
     giveTo(i, ids) { const p = this.s.players[i]; ids.forEach((id) => { if (!p.hand.includes(id)) p.hand.push(id); }); C.sortHand(p.hand, NORMAL); }
     recordEvasion(seat, keptHand, given) {
       const s = this.s, R = this.R;
@@ -355,11 +377,21 @@
       }
       const deck = shuffle(C.makeDeck(R.jokers).filter((id) => !(s.permRemoved || []).includes(id))); // 強化8切りで除外したカードは使わない
       s.deckIds = deck.slice();
-      s.players.forEach((p) => Object.assign(p, { hand: [], done: false, place: null, foul: false, fallen: false, lost: null }));
+      s.players.forEach((p) => Object.assign(p, { hand: [], done: false, place: null, foul: false, fallen: false, lost: null, table: null, fronts: null }));
+      const tab = L.tableau(s);
+      if (tab) {
+        // 2人戦の場札：4列×3枚を裏向きに配り、最前の4枚を表に。残りは交互に配り切る
+        s.players.forEach((p) => {
+          p.table = [[], [], [], []];
+          for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) if (deck.length) p.table[k].push(deck.pop());
+          p.fronts = p.table.map((col) => (col.length ? col.pop() : null));
+          p.fronts.forEach((id) => id && p.hand.push(id));
+        });
+      }
       const rem = deck.length % n;
-      s.blind = R.dealRemainder === 'blind' ? deck.splice(0, rem) : [];
+      s.blind = R.dealRemainder === 'blind' && !tab ? deck.splice(0, rem) : [];
       let seq;
-      if (R.dealRemainder === 'poor' && s.prevOrder) seq = s.prevOrder.slice().reverse();
+      if (R.dealRemainder === 'poor' && s.prevOrder && !tab) seq = s.prevOrder.slice().reverse();
       else { const st = Math.floor(Math.random() * n); seq = s.seatOrder.slice(st).concat(s.seatOrder.slice(0, st)); }
       deck.forEach((id, k) => s.players[seq[k % n]].hand.push(id));
       s.players.forEach((p) => C.sortHand(p.hand, NORMAL));
@@ -375,7 +407,8 @@
       const prev = s.prevOrder;
       if (prev && prev.length === n) {
         const rich = prev[0], poor = prev[n - 1];
-        if (R.tenpen && this.hand(poor).every((id) => { const c = C.card(id); return !c.joker && c.r <= 10; })) {
+        if (tab) { /* 場札ルールではカード交換なし */ }
+        else if (R.tenpen && this.hand(poor).every((id) => { const c = C.card(id); return !c.joker && c.r <= 10; })) {
           const t = s.players[rich].hand;
           s.players[rich].hand = s.players[poor].hand;
           s.players[poor].hand = t;
@@ -448,13 +481,14 @@
       const s = this.s, R = this.R;
       s.phase = 'play';
       let leader = -1;
-      const mode = !s.prevOrder || R.startLater === 'same' ? 'card' : R.startLater;
+      // 場札ルール：1回目はランダム、2回目以降は貧民から（♦3スタートなし）
+      const mode = L.tableau(s) ? (s.prevOrder ? 'poor' : 'random') : !s.prevOrder || R.startLater === 'same' ? 'card' : R.startLater;
       if (mode === 'card') {
         if (R.startCard !== 'random') {
           leader = s.players.findIndex((p) => p.hand.includes(R.startCard));
           if (leader >= 0 && R.startMustInclude) s.mustCard = R.startCard;
         }
-      } else leader = mode === 'poor' ? s.prevOrder[s.n - 1] : s.prevOrder[0];
+      } else if (mode !== 'random') leader = mode === 'poor' ? s.prevOrder[s.n - 1] : s.prevOrder[0];
       if (leader < 0) leader = Math.floor(Math.random() * s.n);
       if ((s.lastFallenSeats || []).includes(leader)) leader = this.nextActive(leader); // 都落ちした人は最初の親になれない
       if (R.yoyuu && s.prevOrder) s.yoyuuSeat = s.prevOrder[0];
@@ -551,6 +585,7 @@
           if (!s.pending || s.pending.seat !== seat) return false;
           const ok = this.resolve(a.v);
           if (ok) this.runQueue();
+          this.syncTables();
           return ok;
         }
         if (s.pending || s.phase !== 'play' || s.turn !== seat) return false;
@@ -560,6 +595,7 @@
         else if (a.t === 'dokan') ok = this.doDokan(seat);
         else if (a.t === 'relief') ok = this.doRelief(seat);
         if (ok) this.runQueue();
+        if (ok) this.syncTables();
         return ok;
       } catch (e) { console.error(e); return false; }
     }
@@ -1427,7 +1463,7 @@
     checkEmpty() {
       const s = this.s;
       if (s.phase !== 'play') return;
-      s.seatOrder.forEach((i) => { if (s.phase === 'play' && !s.players[i].done && !s.players[i].hand.length) this.finish(i, null); });
+      s.seatOrder.forEach((i) => { this.syncTable(i); if (s.phase === 'play' && !s.players[i].done && !s.players[i].hand.length) this.finish(i, null); });
     }
 
     // ===== 手番進行 =====
@@ -1489,7 +1525,9 @@
       const s = this.s, R = this.R, n = s.n;
       const p = s.players[seat];
       if (p.done || s.phase !== 'play') return;
+      if (p.table && !win) { this.syncTable(seat); if (p.hand.length) return; } // 場札が残っていればまだ上がりではない
       if (p.hand.length) { s.discard.push(...p.hand); p.hand = []; }
+      if (p.table) { p.table.forEach((c) => s.discard.push(...c)); p.table = [[], [], [], []]; p.fronts = [null, null, null, null]; }
       p.done = true;
       const reason = !win && m ? C.forbiddenReason(m, s, L.rulesFor(s, seat)) : null;
       if (reason) {
@@ -1522,6 +1560,8 @@
       const s = this.s;
       const h = s.players[i].hand;
       if (h.length) { s.discard.push(...h); s.players[i].hand = []; } // 手札は捨て山へ
+      const pl = s.players[i];
+      if (pl.table) { pl.table.forEach((c) => s.discard.push(...c)); pl.table = [[], [], [], []]; pl.fronts = [null, null, null, null]; }
       Object.assign(s.players[i], { done: true, fallen: true });
       s.fallen.push(i);
       s.fellThisRound = true;
